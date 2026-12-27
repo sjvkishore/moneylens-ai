@@ -82,13 +82,13 @@ export function estimateIncomeContext({ all = [], current = [], accounts = [], a
   const high = Math.max(low, roundNice(netSpend * highMult))
   const mid = roundRupee((low + high) / 2)
   const modeNote = cardShare >= 0.6
-    ? `Card-heavy spending (${Math.round(cardShare * 100)}% on credit cards). Assumed card spend ≈ 45%–65% of take-home income.`
-    : `No income credits in this month’s records. Assumed spending ≈ 60%–75% of take-home income.`
+    ? `Card-heavy spending (${Math.round(cardShare * 100)}% on credit cards). Hypothetical card spending at 45%–65% of assumed take-home income; this does not establish actual income.`
+    : `No income credits in this month’s records. Hypothetical spending at 60%–75% of assumed take-home income; verify actual income.`
 
   return {
     source: 'estimated',
     isEstimate: true,
-    label: 'Estimated monthly income range',
+    label: 'Illustrative income scenario (not inferred earnings)',
     low,
     mid,
     high,
@@ -106,19 +106,15 @@ export function suggestScaledLimits({ labels = [], used = [], incomeMid = 0, spe
     ? roundNice(Math.min(Math.max(totalSpent, incomeMid * 0.72), incomeMid * 0.80))
     : roundNice(Math.max(totalSpent, 5000))
 
-  const hasUsage = used.some(v => Number(v) > 0)
-  const rawLimits = labels.map((_, i) => {
-    const u = Math.max(0, Number(used[i]) || 0)
-    if (hasUsage && totalSpent > 0) {
-      if (u <= 0) return 0
-      const share = u / totalSpent
-      // If user is overspending relative to target, nudge categories gently downward; else allow +10% cushion.
-      const base = totalSpent > targetSpend ? targetSpend * share : u * 1.1
-      return roundNice(base)
-    }
-    return roundNice(targetSpend / count)
-  })
-  const total = rawLimits.reduce((a, b) => a + b, 0)
+  // Split the ceiling proportionally across tracked categories; never exceed it.
+  const weights=labels.map((_,i)=>Math.max(0,Number(used[i])||0))
+  const weightTotal=weights.reduce((a,b)=>a+b,0)
+  const exact=weights.map(w=>targetSpend*(weightTotal?w/weightTotal:1/count))
+  const rawLimits=exact.map(Math.floor)
+  const remainder=Math.max(0,Math.round(targetSpend)-rawLimits.reduce((a,b)=>a+b,0))
+  const ranks=exact.map((v,i)=>({i,fraction:v-rawLimits[i]})).sort((a,b)=>b.fraction-a.fraction||a.i-b.i)
+  for(let j=0;j<remainder;j++)rawLimits[ranks[j%count].i]++
+  const total=rawLimits.reduce((a,b)=>a+b,0)
   return { limits: rawLimits, total, targetSpend }
 }
 
@@ -146,11 +142,11 @@ export function analyzeCashflowImpact({ incomeCtx, actualSpending = 0, goals = [
   }
 
   const activeGoals = (goals || []).filter(g => ['Build savings', 'Reduce debt'].includes(g.kind) && Number(g.target) > 0)
-  const totalGap = activeGoals.reduce((s, g) => s + Math.max(0, g.kind === 'Reduce debt' ? (Number(g.done) || Number(g.target)) : (Number(g.target) - (Number(g.done) || 0))), 0)
+  const totalGap = activeGoals.reduce((s, g) => s + Math.max(0, g.kind === 'Reduce debt' ? (Number.isFinite(Number(g.done))?Number(g.done):Number(g.target)) : (Number(g.target) - (Number(g.done) || 0))), 0)
 
   const goalImpacts = activeGoals.map(g => {
     const isDebt = g.kind === 'Reduce debt'
-    const remaining = Math.max(0, Math.round(isDebt ? (Number(g.done) || Number(g.target)) : (Number(g.target) - (Number(g.done) || 0))))
+    const remaining = Math.max(0, Math.round(isDebt ? (Number.isFinite(Number(g.done))?Number(g.done):Number(g.target)) : (Number(g.target) - (Number(g.done) || 0))))
     const targetMonths = monthsBetween(month, g.due)
     const requiredPerMonth = remaining > 0 ? Math.ceil(remaining / targetMonths) : 0
     // Proportional share of available surplus if multiple goals compete.
@@ -203,7 +199,7 @@ export function analyzeCashflowImpact({ incomeCtx, actualSpending = 0, goals = [
     recommendations.push(`Loan accelerator (${topDebt.name}): adding ${fmtInr(topDebt.accelExtra)}/mo extra principal cuts payoff from ~${topDebt.monthsAtPace} mo to ~${topDebt.accelMonths} mo (principal-only illustration).`)
   }
   if (incomeCtx.isEstimate) {
-    recommendations.push(`Because income is estimated (${fmtShort(incomeCtx.low)}–${fmtShort(incomeCtx.high)}/mo), enter your actual monthly take-home pay above for exact deadlines.`)
+    recommendations.push(`This is a hypothetical income scenario (${fmtShort(incomeCtx.low)}–${fmtShort(incomeCtx.high)}/mo), enter recorded monthly take-home income for a more useful illustration.`)
   }
 
   return {
@@ -245,7 +241,7 @@ export function renderAdaptiveCard({ incomeCtx, scaling, impact, incomeOverride 
       <div class="bar"><b>${g.isDebt ? '🔓' : '🎯'} ${escHtml(g.name)}</b><span class="${g.status === 'on_track' || g.status === 'done' ? 'green' : 'budgetBad'}">${escHtml(paceText)}</span></div>
       <small>${escHtml(tip)} · Remaining ${fmtShort(g.remaining)}</small>
     </div>`
-  }).join('')}</div>` : `<small>Add a savings or loan goal in Goals to see exact timeline vs. income impact.</small>`
+  }).join('')}</div>` : `<small>Add a savings or loan goal in Goals to model a conditional timeline.</small>`
 
   const recsHtml = impact.recommendations.length
     ? `<ul class="adpRecs">${impact.recommendations.map(r => `<li>${escHtml(r)}</li>`).join('')}</ul>`
@@ -257,7 +253,7 @@ export function renderAdaptiveCard({ incomeCtx, scaling, impact, incomeOverride 
         <h2>Adaptive budget &amp; goal impact</h2>
         <small>${isEst ? '<span class="adpEstBadge">ESTIMATE · INCOME MISSING</span> ' : '<span class="adpActBadge">ACTUAL INCOME</span> '}${escHtml(incomeCtx.basis)}</small>
       </div>
-      ${showScaleBtn && scaling?.total > 0 ? `<button type="button" id="applyScaledBudgets" class="primary">Apply scaled budget (${fmtShort(scaling.total)})</button>` : ''}
+      ${showScaleBtn && !isEst && scaling?.total > 0 ? `<button type="button" id="applyScaledBudgets" class="primary">Apply scaled budget (${fmtShort(scaling.total)})</button>` : ''}
     </div>
 
     <div class="adpStats">
@@ -283,6 +279,7 @@ export function renderAdaptiveCard({ incomeCtx, scaling, impact, incomeOverride 
       </div>
     </div>
 
+    ${isEst?'<small>Illustration only. Enter recorded income before applying a budget; no earnings are predicted from spending.</small>':''}
     ${context !== 'spending' ? goalRows : ''}
     ${recsHtml}
     <small>Estimates use spending-to-income heuristics and principal-only timelines (no interest/returns assumed). Always verify against real payslips and lender statements.</small>
