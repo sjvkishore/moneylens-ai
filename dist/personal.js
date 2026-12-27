@@ -1,32 +1,149 @@
 import {roles,objectives} from './household.js'
-export function preferences(){return {name:profile.name||'',role:roles.includes(profile.role)?profile.role:roles[0],people:profile.people||'',focus:profile.focus||[]}}
-export function savedGoals(){return (profile.goals||[]).map(g=>({...g}))}
-export function switchRole(role){profile.role=role;store()}
-const kinds=['Build savings','Monthly spending limit','Preserve balance','Reduce debt']
 import {parseLines,pdfLines} from './statements.js'
-import {clientId,initGoogle,connect,findMail,configure,clearGoogle} from './google.js'
+import {clientId,initGoogle,connect,findMail,configure,clearGoogle,gmailStatus,disconnectGmail} from './google.js'
 import {changePlan} from './journey.js'
+import {loadAccountJson,saveAccountJson,removeAccountJson,loadGuestProfile,saveGuestProfile,escHtml as safe} from './auth.js'
+
+const kinds=['Build savings','Monthly spending limit','Preserve balance','Reduce debt']
 const $=id=>document.getElementById(id)
-const safe=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const money=n=>'₹'+Number(n).toLocaleString('en-IN',{maximumFractionDigits:2})
-const key='ml-profile-1'
-let profile={name:'',gender:'Prefer not to say',people:'',age:'',avatar:'Woman',goals:[]},remember=false
-try{const saved=JSON.parse(localStorage.getItem(key));if(saved){profile=saved;remember=true}}catch{}
-let selected='all',getMail,firstPage,serial=0,imports=[],active=false
-function store(){
- try{if(remember)localStorage.setItem(key,JSON.stringify(profile));else localStorage.removeItem(key)}
- catch{alert('Browser storage unavailable. Changes apply to this tab only.')}
+const defaultProfile=()=>({name:'',gender:'Prefer not to say',people:'',age:'',avatar:'Woman',role:roles[0],focus:[],goals:[],onboardingDone:false})
+
+let authMode='gate',currentUser=null
+let profile=defaultProfile(),remember=false
+let selected='all',getMail=null,firstPage=null,serial=0,imports=[],active=false
+
+export function preferences(){
+ return {name:profile.name||'',role:roles.includes(profile.role)?profile.role:roles[0],people:profile.people||'',focus:Array.isArray(profile.focus)?profile.focus:[]}
 }
+export function savedGoals(){return Array.isArray(profile.goals)?profile.goals.map(g=>({...g})):[]}
+export function switchRole(role){profile.role=role;store()}
+export function hasCompletedOnboarding(){return !!profile.onboardingDone}
+
+function store(){
+ try{
+  if(authMode==='authenticated'&&currentUser?.sub){
+   if(remember)saveAccountJson(currentUser.sub,'profile',profile)
+   else removeAccountJson(currentUser.sub,'profile')
+  }else if(authMode==='guest'){
+   saveGuestProfile(remember?profile:null)
+  }
+ }catch{alert('Browser storage unavailable. Changes apply to this tab only.')}
+}
+
+export function resetPersonalState(){
+ disconnectGmail()
+ authMode='gate';currentUser=null
+ serial++;getMail=null;firstPage=null;imports=[];active=false;selected='all'
+ profile=defaultProfile();remember=false
+ const ws=$('workspace');if(ws?.open)ws.close()
+ const ob=$('onboarding');if(ob?.open)ob.close()
+ const pw=$('passwordBox');if(pw?.open){pw.returnValue='';$('pw').value='';pw.close()}
+}
+
+export function setAuthContext(mode,user=null){
+ resetPersonalState()
+ authMode=mode
+ currentUser=mode==='authenticated'&&user?.sub?user:null
+ if(authMode==='authenticated'&&currentUser){
+  const saved=loadAccountJson(currentUser.sub,'profile')
+  if(saved&&typeof saved==='object'){
+   profile={...defaultProfile(),...saved,goals:Array.isArray(saved.goals)?saved.goals:[],focus:Array.isArray(saved.focus)?saved.focus:[]}
+   remember=true
+   changePlan('avatar',profile.avatar||'Woman')
+   return {returning:true,onboardingDone:!!profile.onboardingDone}
+  }
+  profile={...defaultProfile(),name:(currentUser.name||'').slice(0,36)}
+  remember=false
+  changePlan('avatar',profile.avatar||'Woman')
+  return {returning:false,onboardingDone:false}
+ }
+ if(authMode==='guest'){
+  const saved=loadGuestProfile()
+  if(saved&&typeof saved==='object'){
+   profile={...defaultProfile(),...saved,goals:Array.isArray(saved.goals)?saved.goals:[],focus:Array.isArray(saved.focus)?saved.focus:[]}
+   remember=true
+  }
+  changePlan('avatar',profile.avatar||'Woman')
+  return {returning:!!saved,onboardingDone:true}
+ }
+ return {returning:false,onboardingDone:false}
+}
+
 const options=(values,chosen)=>values.map(v=>`<option ${v===chosen?'selected':''}>${safe(v)}</option>`).join('')
-export function setup(render,activate){
+
+export function openOnboarding(user,onComplete){
+ const dlg=$('onboarding')
+ if(!dlg||!user)return
+ const p={...defaultProfile(),...profile,name:profile.name||user.name||''}
+ dlg.innerHTML=`<div class="bar"><strong>Welcome to MoneyLens AI</strong><button type="button" id="obSkipTop" aria-label="Skip onboarding">Skip</button></div>
+ <div class="obIdentity"><span class="obBadge" aria-hidden="true">${safe((user.name||user.email||'G').slice(0,1).toUpperCase())}</span><div><b>${safe(user.name||user.email)}</b><small>${safe(user.email)} · Verified with Google</small></div></div>
+ <p>Optional setup — tailor your MoneyLens dashboard. Leave any field blank or skip and change it later under Profile.</p>
+ <form id="obForm" class="entry onboardingForm">
+  <label>Display name (optional)<input id="obName" maxlength="36" value="${safe(p.name)}" placeholder="Your name"></label>
+  <label>Age (optional)<input id="obAge" type="number" min="1" max="120" value="${safe(p.age)}" placeholder="e.g. 28"></label>
+  <label>Gender (optional)<select id="obGender">${options(['Prefer not to say','Female','Male','Other'],p.gender)}</select></label>
+  <label>Journey character<select id="obAvatar">${options(['Woman','Man','Family'],p.avatar)}</select></label>
+  <label class="wide">Financial profile<select id="obRole">${options(roles,preferences().role)}</select></label>
+  <fieldset class="wide focus"><legend>What goals or areas do you want to track?</legend>${objectives.map((v,i)=>`<label><input type="checkbox" value="${i}" ${preferences().focus.includes(v)?'checked':''}>${v}</label>`).join('')}</fieldset>
+  <label class="wide">Starter goal name (optional)<input id="obGoalName" maxlength="40" placeholder="e.g. Emergency fund"></label>
+  <label>Target amount ₹ (optional)<input id="obGoalTarget" type="number" min="1" max="99999999999" placeholder="150000"></label>
+  <label>Target month (optional)<input id="obGoalDue" type="month"></label>
+  <label class="wide obRemember"><span><input type="checkbox" id="obRemember" ${remember?'checked':''}> Remember my profile &amp; goals on this device (scoped to this Google account)</span></label>
+  <small class="wide">Stored unencrypted in this browser only if checked. Leave off on shared devices. Statements and tokens are never stored.</small>
+  <div class="wide obActions"><button type="button" id="obSkip">Skip for now</button><button class="primary" type="submit">Save &amp; continue</button></div>
+ </form>`
+ if(!dlg.open)dlg.showModal()
+ $('obGender').onchange=()=>{if(['Female','Male'].includes($('obGender').value))$('obAvatar').value=$('obGender').value==='Male'?'Man':'Woman'}
+ const skip=()=>{
+  profile={...profile,onboardingDone:true}
+  remember=false
+  store()
+  dlg.close()
+  onComplete?.({skipped:true})
+ }
+ $('obSkip').onclick=skip
+ $('obSkipTop').onclick=skip
+ $('obForm').onsubmit=e=>{
+  e.preventDefault()
+  const focus=Array.from(dlg.querySelectorAll('.focus input:checked'),c=>objectives[+c.value])
+  const goals=Array.isArray(profile.goals)?[...profile.goals]:[]
+  const gName=$('obGoalName').value.trim(),gTarget=Number($('obGoalTarget').value)
+  if(gName&&gTarget>0){
+   const d=new Date();d.setMonth(d.getMonth()+12)
+   const fallbackDue=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')
+   goals.push({kind:'Build savings',name:gName,due:$('obGoalDue').value||fallbackDue,target:gTarget,done:0,rate:0,priority:'Normal'})
+  }
+  profile={
+   ...profile,
+   name:$('obName').value.trim(),
+   age:$('obAge').value,
+   gender:$('obGender').value,
+   avatar:$('obAvatar').value,
+   role:$('obRole').value,
+   focus,
+   goals,
+   onboardingDone:true
+  }
+  remember=$('obRemember').checked
+  store()
+  changePlan('avatar',profile.avatar)
+  dlg.close()
+  onComplete?.({skipped:false})
+ }
+}
+
+export function setup(render,activate,hooks={}){
  initGoogle()
  const modal=$('workspace'),content=$('inner')
  const open=tab=>{
+   if(authMode==='gate')return
    if(!modal.open)modal.showModal()
-   getMail=null;firstPage=null
+   serial++;getMail=null;firstPage=null
    modal.querySelectorAll('[data-pane]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.pane===tab))
    if(tab==='profile'){
-    content.innerHTML=`<h2>Your profile</h2><p>Personalise this browser. Use a nickname and leave optional fields blank.</p>
+    const isAuth=authMode==='authenticated'&&currentUser
+    content.innerHTML=`<h2>Your profile</h2><p>${isAuth?'Signed in as <b>'+safe(currentUser.email)+'</b>. Changes apply only to this Google account.':'Guest demo mode. Use a nickname and leave optional fields blank.'}</p>
     <form id="profileForm" class="entry">
     <label class="wide">Financial profile<select id="role">${options(roles,preferences().role)}</select></label>
     <fieldset class="wide focus"><legend>What do you want to track?</legend>${objectives.map((v,i)=>`<label><input type="checkbox" value="${i}" ${preferences().focus.includes(v)?'checked':''}>${v}</label>`).join('')}</fieldset>
@@ -36,13 +153,13 @@ export function setup(render,activate){
     <label>Journey character<select id="character">${options(['Woman','Man','Family'],profile.avatar)}</select></label>
     <label class="wide">Household names (optional)<input id="people" maxlength="100" value="${safe(profile.people)}" placeholder="Separate nicknames with commas"></label>
     <small class="wide">One shared view on this device. Adding names doesn’t invite anyone or connect their accounts.</small>
-    <label class="wide"><span><input type="checkbox" id="remember" ${remember?'checked':''}> Remember profile and goal amounts on this device</span></label>
-    <small class="wide">Stored unencrypted in this browser if checked. Leave off on shared devices. Statement data is never saved here.</small>
+    <label class="wide"><span><input type="checkbox" id="remember" ${remember?'checked':''}> Remember profile and goal amounts on this device${isAuth?' (isolated to this Google account)':''}</span></label>
+    <small class="wide">Stored unencrypted in this browser if checked. Leave off on shared devices. Statement data and OAuth tokens are never saved here.</small>
     <button class="primary">Save profile</button><button id="forget" type="button">Clear profile & goals</button></form>`
     $('gender').onchange=()=>{if(!$('people').value.trim()&&['Female','Male'].includes($('gender').value))$('character').value=$('gender').value==='Male'?'Man':'Woman'}
     $('people').oninput=()=>{if($('people').value.trim())$('character').value='Family'}
-    $('profileForm').onsubmit=e=>{e.preventDefault();profile={...profile,role:$('role').value,focus:Array.from(content.querySelectorAll('.focus input:checked'),c=>objectives[+c.value]),name:$('nick').value.trim(),age:$('age').value,gender:$('gender').value,avatar:$('character').value,people:$('people').value.trim()};remember=$('remember').checked;store();changePlan('avatar',profile.avatar);render();open('goals')}
-    $('forget').onclick=()=>{if(confirm('Remove this profile and all saved goals?')){remember=false;profile={name:'',goals:[],people:'',avatar:'Family'};selected='all';store();changePlan('avatar','Family');render();open(tab)}}
+    $('profileForm').onsubmit=e=>{e.preventDefault();profile={...profile,role:$('role').value,focus:Array.from(content.querySelectorAll('.focus input:checked'),c=>objectives[+c.value]),name:$('nick').value.trim(),age:$('age').value,gender:$('gender').value,avatar:$('character').value,people:$('people').value.trim(),onboardingDone:true};remember=$('remember').checked;store();changePlan('avatar',profile.avatar);render();open('goals')}
+    $('forget').onclick=()=>{if(confirm('Remove this profile and all saved goals?')){remember=false;profile={...defaultProfile(),avatar:'Family'};selected='all';store();changePlan('avatar','Family');render();open(tab)}}
    }else if(tab==='goals'){
     content.innerHTML=`<h2>Your goals</h2>${preferences().role==='Family'?'<p>For shared goals, close this panel and use Add a member goal on the family overview. Personal goals remain separate.</p>':''}<p>Use a monthly limit for the shared household budget or track a personal balance manually.</p>
     ${profile.goals.map((g,i)=>`<div class="goalEdit"><b>${safe(g.name)}</b><button data-update="${i}">Edit</button><button data-remove="${i}">Remove</button></div>`).join('')}
@@ -82,10 +199,25 @@ export function setup(render,activate){
     }
     $('toData').onclick=()=>open('import')
    }else if(tab==='google'){
-    content.innerHTML=`<h2>Google & Gmail</h2>${clientId?`<small>Test client loaded · ${safe(clientId.slice(0,6))}…</small> <button id="disconnect">Clear test setup</button><p>Use Google to fill your profile name. This does not create a cloud account.</p><button id="signin">Use Google profile</button>
-     <p>Gmail requires separate read-only access to your mailbox. Search matching messages, then choose one PDF at a time. Closing this window clears search results. Manage existing permissions in your Google Account. Test with synthetic PDFs only.</p>
+    if(authMode!=='authenticated'||!currentUser){
+     content.innerHTML='<h2>Google &amp; Gmail</h2><p>Sign in to connect Gmail. Guest mode uses synthetic data only.</p><button class="primary" id="guestLogin">Sign in with Google</button>'
+     $('guestLogin').onclick=()=>{modal.close();hooks.onOpenLogin?.()};return
+    }
+    const isAuth=authMode==='authenticated'&&currentUser
+    const gm=gmailStatus()
+    content.innerHTML=`<h2>Google &amp; Gmail</h2>
+     <div class="authIdentityBox">
+      <b>Identity:</b> ${isAuth?`${safe(currentUser.email)} · Verified with Google (<code>openid email profile</code>)`:'Guest demo mode · Not signed in'}
+      ${isAuth?`<div class="actions"><button type="button" id="switchFromPane">Switch account</button><button type="button" id="logoutFromPane">Log out</button></div>`:`<div class="actions"><button type="button" class="primary" id="gotoSignIn">Sign in with Google</button></div>`}
+     </div>
+     <hr class="paneDivider">
+     <h3>Optional Gmail read-only PDF import</h3>
+     <p>Gmail access (<code>gmail.readonly</code>) is <b>optional and separate</b> from Google sign-in. Tokens stay in memory only and are revoked when you disconnect, switch accounts, log out, ; closing the tab clears local references.</p>
+     ${clientId?`<small>Test client loaded · ${safe(clientId.slice(0,10))}…</small> ${isAuth?'':'<button id="disconnect">Clear test setup</button>'}
+     <p role="status"><b>Gmail status:</b> ${gm.connected?'Connected (read-only, in-memory) · '+safe(gm.email||'active'):'Not connected'}</p>
+     ${gm.connected?'<button type="button" id="disconnectMail">Disconnect Gmail</button>':''}
      <div class="entry"><label>History<select id="months">${[3,6,12,24,36,72].map(m=>'<option value="'+m+'">'+m+' months</option>').join('')}</select></label><label>Gmail search<input id="query" value="subject:statement"></label></div>
-     <button id="mail">Authorise & find PDFs</button><div id="googleResult" role="status"></div>`:`<p>Set up a test connection using your own Google Cloud project. This is separate from an AI API key. You can also import downloaded statements directly.</p><button id="manual">Import a statement</button>
+     <div class="actions"><button id="mail" class="primary">Authorise &amp; find PDFs</button><button type="button" id="useImportInstead">Others: use Import tab</button></div><small>Gmail access is limited to allowlisted test users while in Testing mode. Others can upload CSV or PDF statements directly in the Import tab.</small><div id="googleResult" role="status"></div>`:`<p>Set up a test connection using your own Google Cloud project. This is separate from any AI API key. You can also import downloaded statements directly.</p><button id="manual">Import a statement</button>
      <div class="gsetup"><h3>Connect a test account</h3>
      <ol>
      <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">Create a project</a> named MoneyLens AI. Keep it selected in the following screens.</li>
@@ -95,8 +227,13 @@ export function setup(render,activate){
      <li>In <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Clients</a>, create a Web application. Add this exact authorised JavaScript origin and save.</li></ol>
      <code>${safe(location.origin)}</code><button id="copyOrigin">Copy origin</button>
      <label>Public OAuth client ID<input id="testId" type="text" maxlength="190" autocomplete="off" spellcheck="false" placeholder="…apps.googleusercontent.com"></label>
-     <small>Use only your own client ID. Never enter passwords, client secrets or API keys. Loading Google’s sign-in library does not authorise inbox access. This setup lasts until refresh.</small>
+     <small>Use only your own client ID. Never enter passwords, client secrets or API keys. Loading Google’s sign-in library does not authorise inbox access.</small>
      <button class="primary" id="configure">Load Google sign-in</button><p id="setupStatus" role="status"></p></div>`}`
+    if($('switchFromPane'))$('switchFromPane').onclick=()=>{modal.close();hooks.onSwitchAccount?.()}
+    if($('logoutFromPane'))$('logoutFromPane').onclick=()=>{modal.close();hooks.onLogout?.()}
+    if($('gotoSignIn'))$('gotoSignIn').onclick=()=>{modal.close();hooks.onOpenLogin?.()}
+    if($('disconnectMail'))$('disconnectMail').onclick=()=>{disconnectGmail();getMail=null;firstPage=null;open('google')}
+    if($('useImportInstead'))$('useImportInstead').onclick=()=>open('import')
     if(!clientId){
      $('manual').onclick=()=>open('import')
      $('copyOrigin').onclick=async e=>{const b=e.currentTarget;try{await navigator.clipboard.writeText(location.origin);b.textContent='Copied'}catch{b.textContent='Select the address above to copy'}}
@@ -108,9 +245,8 @@ export function setup(render,activate){
      }
      return
     }
-    $('disconnect').onclick=()=>{clearGoogle();open('google')}
+    if($('disconnect'))$('disconnect').onclick=()=>{clearGoogle();open('google')}
     const error=e=>{if($('googleResult'))$('googleResult').textContent=e.message}
-    $('signin').onclick=async()=>{try{const g=await connect(),info=await g('');if(!$('signin'))return;open('profile');$('nick').value=info.name||''}catch(e){error(e)}}
     async function list(page){
      const box=$('googleResult');box.textContent='Looking for PDF attachments…'
      try{
@@ -120,21 +256,31 @@ export function setup(render,activate){
       if(next){const b=document.createElement('button');b.textContent='Next results';b.onclick=()=>list(next);box.append(b)}
      }catch(e){error(e)}
     }
-    $('mail').onclick=async()=>{try{const get=await connect(true);if(!$('mail'))return;getMail=get;firstPage={months:$('months').value,query:$('query').value};await list()}catch(e){error(e)}}
+    $('mail').onclick=async()=>{
+     const requestUser=currentUser,button=$('mail')
+     if(authMode!=='authenticated'||!requestUser)return
+     if(hooks.isExpired?.()){modal.close();hooks.onExpired?.();return}
+     try{
+      const get=await connect(true,{expectedSub:currentUser?.sub||'',loginHint:currentUser?.email||''})
+      if(!button.isConnected||currentUser!==requestUser||authMode!=='authenticated'){disconnectGmail();return}
+      getMail=get;firstPage={months:$('months').value,query:$('query').value};await list()
+     }catch(e){error(e)}
+    }
    }else{
     content.innerHTML=`<h2>Import statements</h2><p>Files are read in this tab. Refreshing or clearing the session removes imported transactions and corrections.</p>
     <div class="entry"><label>Account nickname<input id="bankName" placeholder="Salary account" maxlength="42"></label><label>Account type<select id="bankKind"><option>Savings</option><option>Credit card</option></select></label></div>
-    <label class="drop">Choose a CSV or text PDF<input id="file" type="file" accept=".csv,.pdf"></label>
+    ${authMode==='authenticated'?'<label class="drop">Choose a CSV or text PDF<input id="file" type="file" accept=".csv,.pdf"></label>':'<p>Guest mode uses the built-in synthetic statement only. Sign in to upload personal files.</p><button id="guestImportLogin" type="button">Sign in to upload</button>'}
     <div class="actions"><button id="example">Try sample statement</button><a href="./sample.csv" download>CSV template</a></div>
     <details><summary>Supported formats</summary><p>INR only. CSV with Date, Description, Debit and Credit, or a signed Amount (negative for payments, positive for receipts). Optional Direction, Category, Reference, Account, Account Type and Time. CSV account fields override the labels above.</p>
     <p>PDF example — 12/12/2026 Metro 180.00 DR. One transaction per line with DR/CR or signed amounts. Scans and complex tables may require a CSV export. Check all totals against the original.</p></details>
     <div id="preview" role="status"></div>`
     $('example').onclick=async()=>{try{await read(await (await fetch('./sample.csv')).text(),false,'Sample CSV')}catch{if($('preview'))$('preview').textContent='Sample unavailable.'}}
-    $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>10485760){$('preview').textContent='Please select a file below 10 MB.';return}const pdf=/\.pdf$/i.test(f.name);try{await read(pdf?new Uint8Array(await f.arrayBuffer()):await f.text(),pdf,pdf?'PDF':'CSV')}catch{if($('preview'))$('preview').textContent='File could not be opened.'}}
+    if($('guestImportLogin'))$('guestImportLogin').onclick=()=>{modal.close();hooks.onOpenLogin?.()}
+    if($('file'))$('file').onchange=async e=>{const user=currentUser;if(authMode!=='authenticated'||!user)return;const f=e.target.files[0];if(!f)return;if(f.size>10485760){$('preview').textContent='Please select a file below 10 MB.';return}const pdf=/\.pdf$/i.test(f.name);try{const data=pdf?new Uint8Array(await f.arrayBuffer()):await f.text();if(currentUser!==user||authMode!=='authenticated'||!e.target.isConnected)return;await read(data,pdf,pdf?'PDF':'CSV')}catch{if($('preview'))$('preview').textContent='File could not be opened.'}}
    }
  }
  async function read(data,pdf,source){
-  const box=$('preview');if(!box)return
+  const box=$('preview');if(!box||authMode==='gate'||(authMode==='guest'&&source!=='Sample CSV'))return
   const id=++serial;box.onchange=null;box.textContent='Reading statement…'
   try{
    const result=parseLines(pdf?await pdfLines(data,askPassword):data.split(/\r?\n/),pdf)
@@ -150,6 +296,7 @@ export function setup(render,activate){
    box.onchange=()=>{const a=chosen();$('sums').textContent=a.length+' selected · '+['debit','credit'].map(d=>d+' '+money(a.reduce((n,r)=>n+(r.direction===d?r.amount:0),0))).join(' · ');$('accept').disabled=!a.length}
    box.onchange()
    $('accept').onclick=()=>{
+    if(id!==serial||!box.isConnected||authMode==='gate'||(authMode==='guest'&&source!=='Sample CSV'))return
     const list=chosen()
     if(imports.length+list.length>5000)return alert('Limit this session to 5,000 rows.')
     if(imports.length&&imports.some(t=>(t.source==='Sample CSV')!==(source==='Sample CSV')))return alert('Clear the current session before switching between sample and personal statements.')
@@ -171,14 +318,16 @@ export function setup(render,activate){
  document.addEventListener('change',e=>{if(e.target.id==='goalList'){selected=e.target.value;render()}})
  if(profile.avatar&&profile.role||profile.name)changePlan('avatar',profile.avatar)
 }
+
 function askPassword(reason){
  const dlg=$('passwordBox');$('pwHint').textContent=reason===2?'Incorrect password. Try again.':'This document needs a password.'
  dlg.returnValue='';dlg.showModal()
  return new Promise(resolve=>{dlg.onclose=()=>{const v=$('pw').value;$('pw').value='';resolve(dlg.returnValue==='ok'?v:'')}})
 }
+
 export function personal(demo,spent,month,space="Overview"){
  const goals=preferences().role==='Family'?[]:profile.goals
- return (space==="Profile"?`<div class="profileActions"><button data-pane="profile">${safe(profile.name||'My profile')}</button><button data-pane="goals">Manage goals</button><button data-pane="google">Google & Gmail</button><button class="primary" data-pane="import">${demo?'Import statement':'+ Add statement'}</button>${demo?'':'<button id="clearData">Clear session</button>'}</div>`:space==="Goals"?"":`<div class="personalbar compact"><select id="roleQuick" aria-label="Financial profile">${options(roles,preferences().role)}</select><button data-pane="import">Import statement</button></div>`)+
+ return (space==="Profile"?`<div class="profileActions"><button data-pane="profile">${safe(profile.name||'My profile')}</button><button data-pane="goals">Manage goals</button><button data-pane="google">Google &amp; Gmail</button><button class="primary" data-pane="import">${demo?'Import statement':'+ Add statement'}</button>${demo?'':'<button id="clearData">Clear session</button>'}</div>`:space==="Goals"?"":`<div class="personalbar compact"><select id="roleQuick" aria-label="Financial profile">${options(roles,preferences().role)}</select><button data-pane="import">Import statement</button></div>`)+
  (space!=="Goals"?"":!goals.length?'<article class="mine"><h2>Your goals</h2><p>Add a goal to see your progress.</p><button data-pane="goals">Add goal</button></article>':`<article class="mine"><div class="bar"><h2>${safe(profile.name||'My')} · Latest goals</h2><select id="goalList" aria-label="Choose your goal"><option value="all">All goals</option>${goals.map((g,i)=>`<option value="${i}" ${selected===String(i)?'selected':''}>${safe(g.name)}</option>`).join('')}</select></div>
  <small>Monthly limits use shared spending for ${month}. Other balances are manual.${profile.people?' · Household '+safe(profile.people):''}</small>
  ${goals.map((g,i)=>{

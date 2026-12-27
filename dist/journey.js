@@ -1,4 +1,5 @@
 let character='Family',extra=0
+export function resetJourney(){character='Family';extra=0}
 export function changePlan(field,value){
  if(field==='avatar')character=value
  if(field==='extraEmi')extra=Number(value)

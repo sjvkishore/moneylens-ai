@@ -130,9 +130,9 @@ dialog summary:before{content:'＋ ';color:var(--accent)}
 .family select,.family input,.entry select{max-width:100%;min-width:0}
 .family .entry input{width:100%}
 .family .editplan>summary{justify-content:flex-start;color:var(--accent)}
-.focus{border:1px solid var(--line);border-radius:12px;display:grid;grid-template-columns:repeat(2,1fr);padding:12px;gap:6px;min-width:0}
-.focus label{display:flex;align-items:center;font-weight:500;font-size:13px}
-.focus input{flex-shrink:0}
+.focus{border:1px solid var(--line);border-radius:12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:12px 14px;gap:10px 16px;min-width:0;align-items:start}
+.entry .focus label,.focus label{display:flex;align-items:center;justify-content:flex-start;gap:10px;font-weight:500;font-size:13px;line-height:1.35;margin:0;min-width:0;text-align:left;cursor:pointer}
+.focus input[type=checkbox],dialog input[type=checkbox],.obRemember input[type=checkbox]{width:18px;height:18px;min-width:18px;min-height:18px;flex:0 0 18px;padding:0;margin:0;accent-color:var(--accent);cursor:pointer}
 .personalbar select{max-width:100%}
 @media(max-width:760px){.housegrid{grid-template-columns:1fr}.housegrid>div{padding:14px}.family .bar{flex-wrap:wrap}.focus{grid-template-columns:1fr}}
 .corpusTrend{margin:12px 0;font-size:13px;font-weight:600}
@@ -319,3 +319,79 @@ button.budgetRow{border:0;border-radius:0;border-bottom:1px solid var(--line)}
 .gp-ai{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
 .budgetNotice{display:grid;gap:4px;margin:6px 0 12px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
 .budgetNotice small{overflow-wrap:anywhere;color:var(--muted)}
+
+/* Auth gate, account menu & onboarding (mobile-first, theme-aligned) */
+[hidden]{display:none!important}
+.accountArea{display:flex;align-items:center;gap:6px;position:relative;min-width:0}
+.accountSignInBtn{min-height:38px;padding:7px 12px;font-size:13px;border-radius:999px;background:var(--wash);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);white-space:nowrap}
+.accountMenu{position:relative}
+.accountMenu>summary{list-style:none;display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:4px 10px 4px 5px;border:1px solid var(--line);border-radius:999px;background:var(--card);font-size:13px;font-weight:650;cursor:pointer;white-space:nowrap;max-width:190px;border-bottom:1px solid var(--line)}
+.accountMenu>summary::-webkit-details-marker{display:none}
+.accountMenu[open]{padding:0;background:transparent;border-radius:0}
+.accountMenu[open]>summary{background:var(--wash);border-color:var(--accent)}
+.accountAvatar{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--accent);color:var(--bg);font-size:12px;font-weight:800;flex-shrink:0}
+.accountAvatar img{width:100%;height:100%;border-radius:50%;object-fit:cover;display:block}
+.accountLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:110px}
+.accountPopover{position:absolute;right:0;top:calc(100% + 8px);z-index:40;width:min(280px,88vw);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:0 12px 32px #00000033;display:grid;gap:8px}
+.accountPopover strong{font-size:15px;letter-spacing:normal;justify-content:flex-start}
+.accountPopover small{font-size:12px;overflow-wrap:anywhere}
+.accountPopover button{width:100%;justify-content:flex-start;min-height:40px;font-size:13px}
+.accountStatusRow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:10px;background:var(--shade);font-size:12px}
+.authWrap{min-height:calc(100dvh - 72px);display:grid;place-items:center;padding:20px 12px 32px}
+.authCard{width:min(520px,100%);background:var(--card);border:1px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:0 18px 46px #071a2024}
+.authHero{position:relative;isolation:isolate;overflow:hidden;padding:28px 26px 24px;background:linear-gradient(125deg,#062f30,#005748 62%,#087557);color:#fff}
+.authArt{position:absolute;inset:0;width:100%;height:100%;opacity:.14;pointer-events:none;z-index:-1}
+.authEyebrow{font-size:11px;letter-spacing:.14em;font-weight:750;color:#c5f6df;margin-bottom:8px}
+.authHero h1{font-size:clamp(28px,5vw,38px);letter-spacing:-.04em;display:flex;align-items:center;gap:8px}
+.authHero h1 small{font-size:12px;padding:3px 7px;border-radius:7px;background:#ffffff24;color:#d6ffeb;letter-spacing:.04em}
+.authHero p{color:#d2f6e5;font-size:14px;margin:10px 0 0;line-height:1.5}
+.authBody{padding:22px 26px 24px;display:grid;gap:16px}
+.authBanner{padding:11px 13px;border-radius:12px;font-size:13px;font-weight:600;line-height:1.45}
+.authInfo{background:var(--wash);color:var(--ink);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
+.authError{background:color-mix(in srgb,#d9534f 14%,var(--card));color:#b33a30;border:1px solid color-mix(in srgb,#d9534f 45%,transparent)}
+[data-theme=dark] .authError{color:#ffb3ad}
+.authSection h2{font-size:19px;margin:0}
+.authSub{margin:6px 0 12px;font-size:13px}
+.authSub code,.authSetup code,.authHonesty code{font-size:12px;background:var(--shade);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+.authGoogleRow{display:grid;gap:10px;justify-items:stretch}
+.gisSlot{display:flex;justify-content:center;min-height:42px;width:100%}
+.authBtnGoogle{width:100%;min-height:46px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-weight:650}
+.authBtnGoogle:hover{background:var(--shade)}
+.gMark{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--wash);color:var(--accent);font-weight:800;font-size:13px}
+.authConfigured{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap}
+.authLinkBtn{border:0;background:none;color:var(--accent);padding:4px 6px;min-height:30px;font-size:12px;text-decoration:underline}
+.authNoClient{padding:12px 14px;border-radius:14px;background:var(--shade);border:1px solid var(--line);margin-bottom:10px}
+.authNoClient p{margin:0;font-size:13px}
+.authNoClient p+p{margin-top:6px}
+.authSetup,.authHonesty{border:1px solid var(--line);border-radius:14px;padding:10px 14px;background:var(--shade)}
+.authSetup>summary,.authHonesty>summary{border:0;padding:4px 0;font-weight:650;font-size:13px;color:var(--accent);display:flex;justify-content:space-between;align-items:center}
+.authSetup[open],.authHonesty[open]{padding:10px 14px}
+.authSetupBody{display:grid;gap:10px;margin-top:8px}
+.authOriginRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.authOriginRow code{flex:1;min-width:0;padding:8px 10px;background:var(--card);border:1px solid var(--line);border-radius:9px;user-select:all}
+.authOriginRow button{min-height:36px;padding:6px 12px;font-size:12px}
+.authLabel{display:grid;gap:6px;font-size:13px;font-weight:600}
+.authDivider{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}
+.authDivider::before,.authDivider::after{content:"";flex:1;height:1px;background:var(--line)}
+.authGuest{display:grid;gap:8px;text-align:center}
+.authGuestBtn{width:100%;min-height:46px;background:var(--wash);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);font-weight:700}
+.authHonesty ul{margin:8px 0 4px;padding-left:18px;font-size:12px;color:var(--muted);display:grid;gap:6px}
+.authIdentityBox{padding:12px 14px;border-radius:14px;background:var(--shade);border:1px solid var(--line);margin:10px 0;font-size:13px}
+.authIdentityBox .actions{margin:10px 0 0}
+.paneDivider{border:0;border-top:1px solid var(--line);margin:16px 0}
+.obIdentity{display:flex;align-items:center;gap:12px;padding:12px;border-radius:14px;background:var(--wash);margin:12px 0}
+.obBadge{display:inline-grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--accent);color:var(--bg);font-weight:800;font-size:16px;flex-shrink:0}
+.obRemember span{display:flex;align-items:flex-start;gap:10px;font-size:13px;font-weight:500;line-height:1.4}
+.obRemember input[type=checkbox]{margin-top:2px}
+.obActions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:6px}
+.welcomeBanner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin:10px 0 0;border-radius:12px;background:var(--wash);border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);font-size:13px;flex-wrap:wrap}
+.guestBadge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:color-mix(in srgb,#d6a153 18%,var(--card));border:1px solid color-mix(in srgb,#d6a153 50%,transparent);color:var(--ink);font-size:11px;font-weight:750;letter-spacing:.04em}
+@media(max-width:480px){
+ .authWrap{padding:12px 8px 24px}
+ .authHero{padding:22px 18px 20px}
+ .authBody{padding:18px 16px 20px}
+ .accountLabel{max-width:68px}
+ .accountSignInBtn{padding:6px 10px;font-size:12px}
+ .accountMenu>summary{max-width:130px;padding:4px 8px 4px 4px}
+ .obActions button{flex:1}
+}

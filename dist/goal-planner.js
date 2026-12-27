@@ -62,6 +62,7 @@ export function buildPlan(goals,monthly,base,horizon=12){
  return {budget,rows,completion}
 }
 let ctx='',share=50,overrides={},periods=12,scenarioFacts=''
+export function resetPlanner(){ctx='';share=50;overrides={};periods=12;scenarioFacts=''}
 export function goalFacts(){return scenarioFacts}
 const options=(list,value)=>list.map(v=>'<option value="'+esc(v)+'" '+(String(v)===String(value)?'selected':'')+'>'+esc(v)+'</option>').join('')
 export function planner(input){
