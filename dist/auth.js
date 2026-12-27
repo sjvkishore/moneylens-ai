@@ -71,6 +71,7 @@ export function decodeJwt(token) {
   } catch {
     throw new Error('Could not decode Google ID token.')
   }
+  if (header?.alg !== 'RS256') throw new Error('Unsupported Google ID token algorithm.')
   const signature = base64UrlToBytes(parts[2])
   const signingInput = textToBytes(parts[0] + '.' + parts[1])
   return { header, payload, signature, signingInput }
@@ -204,24 +205,8 @@ export function saveAuthSession(session, store) {
   if (!session || session.mode !== 'authenticated' || !session.sub || !session.email || session.emailVerified !== true) {
     throw new Error('Refusing to save unverified session.')
   }
-  // Store strictly non-secret verified claims in tab-scoped sessionStorage.
-  const record = {
-    mode: 'authenticated',
-    sub: String(session.sub),
-    email: String(session.email),
-    name: String(session.name || '').slice(0, 80),
-    picture: sanitizePictureUrl(session.picture),
-    issuer: String(session.issuer || 'https://accounts.google.com'),
-    clientId: String(session.clientId || ''),
-    authMethod: String(session.authMethod || 'gis_id_token'),
-    emailVerified: true,
-    verifiedAt: Number(session.verifiedAt) || Math.floor(Date.now() / 1000),
-    exp: Number(session.exp)
-  }
-  try {
-    s.setItem(SESSION_KEY, JSON.stringify(record))
-    s.setItem(MODE_KEY, 'authenticated')
-  } catch {}
+  // A signed-in workspace is kept in memory. Never trust unsigned stored claims after reload.
+  try { s.removeItem(SESSION_KEY); s.removeItem(MODE_KEY) } catch {}
 }
 
 export function clearAuthSession(store) {
@@ -251,16 +236,8 @@ export function restoreAuthState(store, nowSec = Math.floor(Date.now() / 1000)) 
     const mode = s.getItem(MODE_KEY) || ''
     const raw = s.getItem(SESSION_KEY)
     if (raw) {
-      const parsed = JSON.parse(raw)
-      if (!parsed || parsed.mode !== 'authenticated' || !parsed.sub || !parsed.email || parsed.emailVerified !== true || !isValidClientId(parsed.clientId)) {
-        clearAuthSession(s)
-        return { mode: 'gate', session: null, reason: 'Your previous session could not be verified. Please sign in again.' }
-      }
-      if (isSessionExpired(parsed, nowSec)) {
-        clearAuthSession(s)
-        return { mode: 'gate', session: null, reason: 'Your Google session expired. Sign in again to continue.' }
-      }
-      return { mode: 'authenticated', session: parsed, reason: '' }
+      clearAuthSession(s)
+      return { mode: 'gate', session: null, reason: 'Please sign in again to verify your identity.' }
     }
     if (mode === 'guest') return { mode: 'guest', session: null, reason: '' }
   } catch {
@@ -352,20 +329,14 @@ export function renderLoginScreen({ clientId = '', notice = '', error = '', orig
 
         <div class="authSection">
           <h2>Sign in with Google</h2>
-          <p class="authSub">Identity only (<code>openid email profile</code>). Optional Gmail read-only PDF import is requested separately inside the app.</p>
+          <p class="authSub">Sign in with your Google account. Optional Gmail read-only PDF import is requested separately inside the app.</p>
 
           ${hasId ? `
             <div class="authGoogleRow">
               <div id="gisButtonSlot" class="gisSlot" aria-label="Google Sign-In button"></div>
-              <button type="button" id="googlePopupBtn" class="authBtnGoogle" ${busy ? 'disabled' : ''}>
-                <span class="gMark" aria-hidden="true">G</span>
-                <span>${busy ? 'Verifying with Google…' : 'Continue with Google account chooser'}</span>
-              </button>
+              <p id="gisStatus" role="status">Loading Google Sign-In…</p><button type="button" id="googleRetry" class="authLinkBtn">Retry loading Google sign-in</button>
             </div>
-            <div class="authConfigured">
-              <small>Public OAuth client loaded · ${escHtml(clientId.slice(0, 12))}…</small>
-              <button type="button" id="authClearClient" class="authLinkBtn">Change client ID</button>
-            </div>
+            <small>Sign in to your own browser-local workspace.</small>
           ` : `
             <div class="authNoClient">
               <p><strong>No Google OAuth Client ID is configured on this static site yet.</strong></p>
@@ -400,7 +371,7 @@ export function renderLoginScreen({ clientId = '', notice = '', error = '', orig
           <summary>How verification &amp; privacy work</summary>
           <ul>
             <li>Google ID tokens are verified locally via Web Crypto RS256 against Google’s public keys (issuer, audience, expiry, email verification, and nonce).</li>
-            <li>Raw tokens and optional Gmail read-only tokens stay in memory only—never written to <code>localStorage</code>.</li>
+            <li>Sign-in lasts in this tab until refresh or expiry. Raw tokens and optional Gmail read-only tokens stay in memory only—never written to <code>localStorage</code>.</li>
             <li>Profile &amp; goals are isolated per verified Google account (<code>sub</code>) and only remembered on this device if you opt in.</li>
             <li>Browser-only static apps have no backend session cookie. See <code>docs/AUTH_SETUP.md</code> for the recommended minimal backend service for production enforcement.</li>
             <li>No paid AI APIs or cloud databases are used.</li>
