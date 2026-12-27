@@ -398,6 +398,23 @@ button.budgetRow{border:0;border-radius:0;border-bottom:1px solid var(--line)}
 .mapGrid label{display:grid;gap:4px;font-size:12px;font-weight:600}
 .mapGrid select{min-height:36px;padding:6px 8px;font-size:12px}
 .flipRow{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin:8px 0;cursor:pointer}
+.pwReuse{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin:10px 0 4px;cursor:pointer}
+.batchWarn{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--shade);margin:8px 0;font-size:12px}
+.batchWarn p{margin:4px 0}
+.recurringCard{margin:16px 0}
+.recTotal{text-align:right;color:var(--accent);font-size:18px}
+.recTotal small{display:block;font-size:11px;font-weight:500;color:var(--muted)}
+.recList{display:grid;margin:10px 0}
+.recRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-size:14px}
+.recRow>div{min-width:0;overflow-wrap:anywhere}
+.recRow>b{white-space:nowrap}
+.dupBadge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:color-mix(in srgb,#d6a153 20%,var(--card));border:1px solid color-mix(in srgb,#d6a153 50%,transparent);color:var(--ink);font-size:11px;font-weight:700;vertical-align:middle}
+.ruleBadge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;background:var(--wash);color:var(--accent);font-size:11px;font-weight:700;vertical-align:middle}
+.ruleList{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;align-items:center}
+.ruleList small{flex-basis:100%;margin:0}
+.ruleChip{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;background:var(--shade);border:1px solid var(--line);font-size:12px}
+.ruleChip button{min-height:20px;padding:0 4px;border:0;background:none;font-size:14px;color:var(--muted)}
+.rememberRuleBtn{min-height:36px;padding:6px 10px;font-size:12px;color:var(--accent)}
 @media(max-width:530px){.mapGrid{grid-template-columns:1fr}}
 .obActions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:6px}
 .welcomeBanner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin:10px 0 0;border-radius:12px;background:var(--wash);border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);font-size:13px;flex-wrap:wrap}
