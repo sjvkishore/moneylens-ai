@@ -217,7 +217,7 @@ export function setup(render,activate,hooks={}){
      <p role="status"><b>Gmail status:</b> ${gm.connected?'Connected (read-only, in-memory) · '+safe(gm.email||'active'):'Not connected'}</p>
      ${gm.connected?'<button type="button" id="disconnectMail">Disconnect Gmail</button>':''}
      <div class="entry"><label>History<select id="months">${[3,6,12,24,36,72].map(m=>'<option value="'+m+'">'+m+' months</option>').join('')}</select></label><label>Gmail search<input id="query" value="subject:statement"></label></div>
-     <button id="mail" class="primary">Authorise &amp; find PDFs</button><div id="googleResult" role="status"></div>`:`<p>Set up a test connection using your own Google Cloud project. This is separate from any AI API key. You can also import downloaded statements directly.</p><button id="manual">Import a statement</button>
+     <div class="actions"><button id="mail" class="primary">Authorise &amp; find PDFs</button><button type="button" id="useImportInstead">Others: use Import tab</button></div><small>Gmail access is limited to allowlisted test users while in Testing mode. Others can upload CSV or PDF statements directly in the Import tab.</small><div id="googleResult" role="status"></div>`:`<p>Set up a test connection using your own Google Cloud project. This is separate from any AI API key. You can also import downloaded statements directly.</p><button id="manual">Import a statement</button>
      <div class="gsetup"><h3>Connect a test account</h3>
      <ol>
      <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">Create a project</a> named MoneyLens AI. Keep it selected in the following screens.</li>
@@ -233,6 +233,7 @@ export function setup(render,activate,hooks={}){
     if($('logoutFromPane'))$('logoutFromPane').onclick=()=>{modal.close();hooks.onLogout?.()}
     if($('gotoSignIn'))$('gotoSignIn').onclick=()=>{modal.close();hooks.onOpenLogin?.()}
     if($('disconnectMail'))$('disconnectMail').onclick=()=>{disconnectGmail();getMail=null;firstPage=null;open('google')}
+    if($('useImportInstead'))$('useImportInstead').onclick=()=>open('import')
     if(!clientId){
      $('manual').onclick=()=>open('import')
      $('copyOrigin').onclick=async e=>{const b=e.currentTarget;try{await navigator.clipboard.writeText(location.origin);b.textContent='Copied'}catch{b.textContent='Select the address above to copy'}}
