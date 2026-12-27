@@ -197,6 +197,15 @@ function extractStatementSummary(lines,rows){
   return {totalDue,reportedDebits,reportedCredits,parsedDebits,parsedCredits,debitMatch,creditMatch,warnings}
 }
 
+// An amount due is not a transaction-total check. Explicitly distinguish absent and partial evidence.
+export function statementCheckStatus(check){
+ if(!check)return 'unavailable'
+ if(check.debitMatch===false||check.creditMatch===false)return 'mismatch'
+ if(check.debitMatch===true&&check.creditMatch===true)return 'passed'
+ if(check.debitMatch===true||check.creditMatch===true)return 'partial'
+ return 'unavailable'
+}
+
 // Inspect CSV lines to find the header row (skipping HDFC/SBI/ICICI metadata preamble rows).
 export function detectHeaders(lines){
   const cleaned=(lines||[]).map(l=>String(l||'').replace(/^\uFEFF/,'').trim()).filter(Boolean)
