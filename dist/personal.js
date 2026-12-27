@@ -3,7 +3,7 @@ import {parseLines,pdfLines} from './statements.js'
 import {clientId,initGoogle,connect,findMail,configure,clearGoogle,gmailStatus,disconnectGmail} from './google.js'
 import {changePlan} from './journey.js'
 import {loadAccountJson,saveAccountJson,removeAccountJson,loadGuestProfile,saveGuestProfile,escHtml as safe} from './auth.js'
-import {markAlreadyImported,lookupMerchantRule} from './insights.js'
+import {markAlreadyImported,lookupMerchantRule,importAccount} from './insights.js'
 
 const kinds=['Build savings','Monthly spending limit','Preserve balance','Reduce debt']
 const $=id=>document.getElementById(id)
@@ -14,8 +14,8 @@ let authMode='gate',currentUser=null
 let profile=defaultProfile(),remember=false
 let selected='all',getMail=null,firstPage=null,serial=0,imports=[],active=false
 // In-memory only password cache for multi-PDF batch imports (never persisted).
-let cachedPdfPassword='',cachePdfAllowed=false,activePdfName=''
-function clearPdfPassword(){cachedPdfPassword='';cachePdfAllowed=false;activePdfName=''}
+let cachedPdfPassword='',cachePdfAllowed=false,activePdfName='',batchPasswordScope=false
+function clearPdfPassword(){cachedPdfPassword='';cachePdfAllowed=false;activePdfName='';batchPasswordScope=false}
 
 export function preferences(){
  return {name:profile.name||'',role:roles.includes(profile.role)?profile.role:roles[0],people:profile.people||'',focus:Array.isArray(profile.focus)?profile.focus:[]}
@@ -166,7 +166,7 @@ export function setup(render,activate,hooks={}){
  const open=tab=>{
    if(authMode==='gate')return
    if(!modal.open)modal.showModal()
-   serial++;getMail=null;firstPage=null
+   serial++;clearPdfPassword();getMail=null;firstPage=null
    modal.querySelectorAll('[data-pane]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.pane===tab))
    if(tab==='profile'){
     const isAuth=authMode==='authenticated'&&currentUser
@@ -299,8 +299,8 @@ export function setup(render,activate,hooks={}){
    }else{
     content.innerHTML=`<h2>Import statements</h2><p>Files are read in this tab. Refreshing or clearing the session removes imported transactions and corrections.</p>
     <small>Designed for Indian INR bank and credit-card statements. Recognition is best-effort; verify the preview before importing. Multi-currency is not supported.</small>
-    <div class="entry"><label>Account nickname<input id="bankName" placeholder="Salary account" maxlength="42"></label><label>Account type<select id="bankKind"><option>Savings</option><option>Credit card</option></select></label></div>
-    ${authMode==='authenticated'?'<label class="drop">Choose one or more CSV / text PDF files<input id="file" type="file" accept=".csv,.pdf" multiple></label><small>Multiple PDFs with the same password? Check “Reuse for remaining PDFs” once when prompted. Passwords stay in memory only and clear when you close this window.</small>':'<p>Guest mode uses the built-in synthetic statement only. Sign in to upload personal files.</p><button id="guestImportLogin" type="button">Sign in to upload</button>'}
+    <div class="entry"><label>Account nickname (single file)<input id="bankName" placeholder="Salary account" maxlength="42"></label><label>Account type (single file)<select id="bankKind"><option>Savings</option><option>Credit card</option></select></label></div>
+    ${authMode==='authenticated'?'<label class="drop">Choose one or more CSV / text PDF files<input id="file" type="file" accept=".csv,.pdf" multiple></label><small>Multiple PDFs with the same password? Check “Reuse for remaining PDFs” once when prompted. Passwords stay in memory only and clear after the batch is read.</small>':'<p>Guest mode uses the built-in synthetic statement only. Sign in to upload personal files.</p><button id="guestImportLogin" type="button">Sign in to upload</button>'}
     <div class="actions"><button id="example">Try sample statement</button><a href="./sample.csv" download>CSV template</a></div>
     <details><summary>Supported formats</summary><p>INR only. Recognises common HDFC, ICICI, SBI, Axis, Kotak and generic bank/credit-card CSV layouts (including metadata header rows, UTF-8 BOM, separate Withdrawal/Deposit or signed Amount with Cr/Dr, parentheses, and Balance checks).</p>
     <p>PDF statements with one or two dates (Txn/Value Date), description, amount + DR/CR or sign, and optional running balance are extracted locally. Select multiple files together to reuse one in-memory PDF password across statements from the same bank. Use <b>Adjust CSV columns</b> or <b>Flip debit/credit signs</b> in the preview for non-standard exports.</p></details>
@@ -310,6 +310,10 @@ export function setup(render,activate,hooks={}){
     if($('file'))$('file').onchange=async e=>{
      const user=currentUser;if(authMode!=='authenticated'||!user)return
      const files=Array.from(e.target.files||[]);if(!files.length)return
+     clearPdfPassword()
+     const selectionId=++serial
+     $('preview').textContent='Opening selected files…'
+     if(files.length>20||files.reduce((n,f)=>n+f.size,0)>50*1048576){$('preview').textContent='Select up to 20 files, at most 50 MB in total.';return}
      if(files.length===1){
       const f=files[0]
       if(f.size>10485760){$('preview').textContent='Please select a file below 10 MB.';return}
@@ -317,10 +321,10 @@ export function setup(render,activate,hooks={}){
       activePdfName=pdf?f.name:''
       try{
        const data=pdf?new Uint8Array(await f.arrayBuffer()):await f.text()
-       if(currentUser!==user||authMode!=='authenticated'||!e.target.isConnected)return
+       if(selectionId!==serial||currentUser!==user||authMode!=='authenticated'||!e.target.isConnected)return
        await read(data,pdf,pdf?'PDF':'CSV')
-      }catch{if($('preview'))$('preview').textContent='File could not be opened.'}
-      finally{activePdfName=''}
+      }catch{if(selectionId===serial&&$('preview'))$('preview').textContent='File could not be opened.'}
+      finally{if(selectionId===serial||selectionId+1===serial)activePdfName=''}
       return
      }
      await readBatch(files,user,e.target)
@@ -331,13 +335,13 @@ export function setup(render,activate,hooks={}){
   const box=$('preview');if(!box||authMode==='gate'||(authMode==='guest'&&source!=='Sample CSV'))return
   const id=++serial;box.onchange=null;box.textContent='Reading statement…'
   try{
-   const rawLines=pdf?(options._lines||await pdfLines(data,askPassword)):data.split(/\r?\n/)
+   const rawLines=pdf?(options._lines||await pdfLines(data,reason=>id===serial&&box.isConnected?askPassword(reason,id):'')):data.split(/\r?\n/)
    const result=parseLines(rawLines,pdf,options)
    if(id!==serial||!box.isConnected)return
    const {rows:rawRows,miss,headers=[],detectedFormat='',balanceCheck=null}=result
    if(!rawRows.length&&(pdf||!headers.length))throw Error('No supported transactions found. Try the CSV template.')
    if(rawRows.length>2500)throw Error('Please split the file into batches of up to 2,500 rows.')
-   const ruled=rawRows.map(t=>{const r=lookupMerchantRule(t.merchant);return r?{...t,category:r,savedRule:true}:t})
+   const ruled=rawRows.map(t=>{const r=lookupMerchantRule(t.merchant);return importAccount(r?{...t,category:r,savedRule:true}:t,t.account?'':$('bankName').value.trim(),t.type?'':$('bankKind').value)})
    const {rows,duplicateCount}=markAlreadyImported(ruled,imports)
    const balHtml=balanceCheck?(balanceCheck.mismatches===0?`<span class="balOk">Balance check: ${balanceCheck.matched}/${balanceCheck.checked} rows match</span>`:`<span class="balWarn">Balance check: ${balanceCheck.mismatches} of ${balanceCheck.checked} rows differ — verify order &amp; signs</span>`):''
    const colOpts=(sel='')=>'<option value="auto">Auto-detect</option><option value="-1" '+(String(sel)==='-1'?'selected':'')+'>None</option>'+headers.map((h,i)=>`<option value="${i}" ${String(i)===String(sel)?'selected':''}>${safe(h)}</option>`).join('')
@@ -364,6 +368,7 @@ export function setup(render,activate,hooks={}){
    const updateSums=()=>{const a=chosen();$('sums').textContent=a.length+' selected · '+['debit','credit'].map(d=>d+' '+money(a.reduce((n,r)=>n+(r.direction===d?r.amount:0),0))).join(' · ');$('accept').disabled=!a.length}
    box.onchange=e=>{if(e.target.matches('input[data-row-idx]'))updateSums()}
    updateSums()
+   for(const field of [$('bankName'),$('bankKind')])field.onchange=()=>read(data,pdf,source,{...options,_lines:rawLines})
    $('flipSigns').onchange=e=>read(data,pdf,source,{...options,flipSigns:e.target.checked,_lines:rawLines})
    if($('applyMap'))$('applyMap').onclick=()=>{
     const mapping={}
@@ -376,8 +381,7 @@ export function setup(render,activate,hooks={}){
     if(imports.length+list.length>5000)return alert('Limit this session to 5,000 rows.')
     if(imports.length&&imports.some(t=>(t.source==='Sample CSV')!==(source==='Sample CSV')))return alert('Clear the current session before switching between sample and personal statements.')
     for(const t of list){
-     const name=t.account||$('bankName').value.trim()||'Main account',type=/credit.card|card/i.test(t.type||$('bankKind').value)?'credit_card':'savings'
-     imports.push({...t,source,account:name,type,accountId:type+'-'+name,id:'p'+String(imports.length).padStart(6,'0')})
+     imports.push({...t,source,id:'p'+String(imports.length).padStart(6,'0')})
     }
     const accounts=[...new Map(imports.map(t=>[t.accountId,{id:t.accountId,name:t.account,type:t.type,bank:t.account,last4:'—'}])).values()]
     active=true;activate(imports,accounts);modal.close();scrollTo(0,0)
@@ -388,70 +392,83 @@ export function setup(render,activate,hooks={}){
   const box=$('preview');if(!box||authMode!=='authenticated'||currentUser!==user)return
   const id=++serial;box.onchange=null
   let parsedFiles=options._parsedFiles||null
-  const errors=[]
+  const readErrors=options._readErrors||[]
+  const settings=options._settings||{}
   try{
    if(!parsedFiles){
+    clearPdfPassword();batchPasswordScope=true
     parsedFiles=[]
     for(let i=0;i<files.length;i++){
      const f=files[i]
      if(id!==serial||!box.isConnected||currentUser!==user||authMode!=='authenticated')return
      box.textContent=`Reading file ${i+1} of ${files.length}: ${f.name}…`
-     if(f.size>10485760){errors.push({name:f.name,msg:'File exceeds 10 MB limit.'});continue}
+     if(f.size>10485760){readErrors.push({name:f.name,msg:'File exceeds 10 MB limit.'});continue}
      const pdf=/\.pdf$/i.test(f.name)
      activePdfName=pdf?f.name:''
      try{
-      const raw=pdf?await pdfLines(new Uint8Array(await f.arrayBuffer()),askPassword):(await f.text()).split(/\r?\n/)
+      const raw=pdf?await pdfLines(new Uint8Array(await f.arrayBuffer()),reason=>id===serial&&currentUser===user&&box.isConnected?askPassword(reason,id):''):(await f.text()).split(/\r?\n/)
       if(id!==serial||!box.isConnected||currentUser!==user||authMode!=='authenticated')return
-      parsedFiles.push({name:f.name,pdf,source:pdf?'PDF':'CSV',rawLines:raw})
+      parsedFiles.push({key:String(i),name:f.name,pdf,source:pdf?'PDF':'CSV',rawLines:raw})
      }catch(err){
-      errors.push({name:f.name,msg:pdf?'Unable to unlock/read PDF. '+(err?.message||''):(err?.message||'File could not be opened.')})
-     }finally{activePdfName=''}
+      readErrors.push({name:f.name,msg:pdf?'Unable to unlock/read PDF. '+(err?.message||''):(err?.message||'File could not be opened.')})
+     }finally{if(id===serial)activePdfName=''}
     }
+    if(id===serial)clearPdfPassword()
    }
    if(id!==serial||!box.isConnected)return
-   const rawBatchRows=[],miss=[],formats=new Set(),balSummary=[]
+   const errors=[...readErrors],rawBatchRows=[],miss=[],formats=new Set(),balSummary=[]
+   let successfulFiles=0,hasMismatch=false
    for(const pf of parsedFiles){
     try{
-     const res=parseLines(pf.rawLines,pf.pdf,{flipSigns:!!options.flipSigns})
+     const cfg=settings[pf.key]||{}
+     const res=parseLines(pf.rawLines,pf.pdf,{flipSigns:!!cfg.flip})
      if(res.detectedFormat)formats.add(res.detectedFormat)
+     if(res.balanceCheck?.mismatches)hasMismatch=true
      if(res.balanceCheck)balSummary.push(`${pf.name}: ${res.balanceCheck.mismatches===0?`${res.balanceCheck.matched}/${res.balanceCheck.checked} match`:`${res.balanceCheck.mismatches} differ`}`)
      for(const r of res.rows){
       const savedCat=lookupMerchantRule(r.merchant)
-      rawBatchRows.push({...r,...(savedCat?{category:savedCat,savedRule:true}:{}),_source:pf.source,_file:pf.name})
+      const typed=importAccount({...r,...(savedCat?{category:savedCat,savedRule:true}:{})},cfg.account||'',cfg.type||r.type||(/credit card/i.test(res.detectedFormat)?'Credit card':''),pf.name.slice(0,100))
+      rawBatchRows.push({...typed,_source:pf.source,_file:pf.name})
      }
      for(const m of res.miss)miss.push(`${pf.name}: ${m}`)
-     if(!res.rows.length)errors.push({name:pf.name,msg:'No supported transactions recognised.'})
+     if(!res.rows.length)errors.push({name:pf.name,msg:'No supported transactions recognised.'});else successfulFiles++
     }catch(err){errors.push({name:pf.name,msg:err?.message||'Could not parse file.'})}
    }
    const {rows,duplicateCount}=markAlreadyImported(rawBatchRows,imports)
    if(!rows.length)throw Error('No supported transactions found across selected files.'+(errors.length?' '+errors.map(e=>`${e.name} (${e.msg})`).join('; '):''))
    if(rows.length>2500)throw Error(`Combined batch has ${rows.length} rows (limit 2,500 per import). Import in smaller batches.`)
    const errHtml=errors.length?`<div class="batchWarn"><b>${errors.length} file${errors.length===1?'':'s'} skipped:</b>${errors.map(e=>`<p>${safe(e.name)} · ${safe(e.msg)}</p>`).join('')}</div>`:''
-   const balHtml=balSummary.length?`<span class="balOk">Balance checks: ${safe(balSummary.slice(0,3).join(' · '))}${balSummary.length>3?'…':''}</span>`:''
-   const clearPwBtn=cachedPdfPassword?`<button type="button" id="clearPdfPw" class="authLinkBtn">Clear cached PDF password</button>`:''
-   box.innerHTML=`<h3>Batch · ${parsedFiles.length-errors.filter(e=>e.msg==='No supported transactions recognised.').length} of ${files.length} files · ${rows.length} recognised</h3>
-   <div class="importMeta">${[...formats].map(fm=>`<span class="formatBadge">${safe(fm)}</span>`).join('')}${balHtml}${duplicateCount?`<span class="dupBadge">${duplicateCount} already imported · unchecked</span>`:''}${clearPwBtn}</div>
+   const balHtml=balSummary.length?`<span class="${hasMismatch?'balWarn':'balOk'}">Balance checks: ${safe(balSummary.join(' · '))}</span>`:''
+   const fileSettings=parsedFiles.map(pf=>{const cfg=settings[pf.key]||{};return `<fieldset class="batchWarn" data-batch-file="${pf.key}"><legend>${safe(pf.name)}</legend><div class="mapGrid"><label>Account nickname<input data-batch-account maxlength="100" placeholder="Auto / file name" value="${safe(cfg.account||'')}"></label><label>Account type<select data-batch-type><option value="">Auto-detect</option><option ${cfg.type==='Savings'?'selected':''}>Savings</option><option ${cfg.type==='Credit card'?'selected':''}>Credit card</option></select></label></div><label class="flipRow"><input type="checkbox" data-batch-flip ${cfg.flip?'checked':''}> Flip debit/credit signs for this file</label></fieldset>`}).join('')
+   box.innerHTML=`<h3>Batch · ${successfulFiles} of ${files.length} files · ${rows.length} recognised</h3>
+   <div class="importMeta">${[...formats].map(fm=>`<span class="formatBadge">${safe(fm)}</span>`).join('')}${balHtml}${duplicateCount?`<span class="dupBadge">${duplicateCount} already imported · unchecked</span>`:''}</div>
    ${errHtml}
+   <p>Assign each file to its account. Use the same nickname and account type for statements from the same account. Apply settings before selecting transactions.</p>
+   ${fileSettings}<button type="button" id="applyBatch">Apply file settings</button>
    <p>Check amounts, direction and suggested categories. Uncheck incorrect entries before adding.</p>
-   <label class="flipRow"><input type="checkbox" id="flipSigns" ${options.flipSigns?'checked':''}> Flip debit/credit signs (for inverted credit card exports)</label>
    ${miss.length?`<details><summary>${miss.length} unmatched lines · inspect</summary>${miss.slice(0,50).map(v=>'<p>'+safe(v)+'</p>').join('')}${miss.length>50?'<small>Showing first 50 unmatched lines.</small>':''}</details>`:''}
    <div class="checkRows">${rows.map((t,i)=>`<label><input type="checkbox" data-row-idx="${i}" ${t.alreadyImported?'':'checked'} value="${i}"><span>${safe(t.merchant)}${t.alreadyImported?' <span class="dupBadge">Already imported</span>':''}${t.savedRule?' <span class="ruleBadge">Saved rule</span>':''}<small>${t.date} · ${safe(t.account||'Default account')} · ${safe(t._file)}</small><small>${safe(t.category)}${!t.savedRule&&t.categoryHint?' · Local ML suggestion: '+safe(t.categoryHint.example)+' ('+t.categoryHint.similarity+'% text similarity)':''}</small></span><b>${t.direction==='credit'?'+':'−'}${money(t.amount)}</b></label>`).join('')}</div>
    <p id="sums"></p><button class="primary" id="accept">Use selected transactions</button>`
    const chosen=()=>Array.from(box.querySelectorAll('input[data-row-idx]:checked'),c=>rows[+c.value])
    const updateSums=()=>{const a=chosen();$('sums').textContent=a.length+' selected · '+['debit','credit'].map(d=>d+' '+money(a.reduce((n,r)=>n+(r.direction===d?r.amount:0),0))).join(' · ');$('accept').disabled=!a.length}
-   box.onchange=e=>{if(e.target.matches('input[data-row-idx]'))updateSums()}
+   box.onchange=e=>{if(e.target.matches('input[data-row-idx]')){updateSums();if(pendingSettings)$('accept').disabled=true}}
    updateSums()
-   if($('clearPdfPw'))$('clearPdfPw').onclick=e=>{clearPdfPassword();e.currentTarget.remove()}
-   $('flipSigns').onchange=e=>readBatch(files,user,inputEl,{...options,flipSigns:e.target.checked,_parsedFiles:parsedFiles})
+   const editFields=box.querySelectorAll('[data-batch-file] input,[data-batch-file] select')
+   let pendingSettings=false
+   for(const field of editFields)field.addEventListener('input',()=>{pendingSettings=true;$('accept').disabled=true})
+   $('applyBatch').onclick=()=>{
+    const next={}
+    box.querySelectorAll('[data-batch-file]').forEach(el=>{next[el.dataset.batchFile]={account:el.querySelector('[data-batch-account]').value.trim(),type:el.querySelector('[data-batch-type]').value,flip:el.querySelector('[data-batch-flip]').checked}})
+    readBatch(files,user,inputEl,{_parsedFiles:parsedFiles,_readErrors:readErrors,_settings:next})
+   }
    $('accept').onclick=()=>{
-    if(id!==serial||!box.isConnected||authMode!=='authenticated'||currentUser!==user)return
+    if(id!==serial||!box.isConnected||authMode!=='authenticated'||currentUser!==user||pendingSettings)return
     const list=chosen()
     if(imports.length+list.length>5000)return alert('Limit this session to 5,000 rows.')
     if(imports.length&&imports.some(t=>t.source==='Sample CSV'))return alert('Clear the current session before switching between sample and personal statements.')
     for(const t of list){
-     const name=t.account||$('bankName').value.trim()||'Main account',type=/credit.card|card/i.test(t.type||$('bankKind').value)?'credit_card':'savings'
      const {_source,_file,...clean}=t
-     imports.push({...clean,source:_source||'Statement',account:name,type,accountId:type+'-'+name,id:'p'+String(imports.length).padStart(6,'0')})
+     imports.push({...clean,source:_source||'Statement',id:'p'+String(imports.length).padStart(6,'0')})
     }
     const accounts=[...new Map(imports.map(t=>[t.accountId,{id:t.accountId,name:t.account,type:t.type,bank:t.account,last4:'—'}])).values()]
     clearPdfPassword()
@@ -460,8 +477,8 @@ export function setup(render,activate,hooks={}){
   }catch(e){
    if(id===serial)box.textContent=e.message||'Files could not be opened.'
   }finally{
-   activePdfName=''
-   if(inputEl&&inputEl.isConnected&&!options._parsedFiles)inputEl.value=''
+   if(id===serial)clearPdfPassword()
+   if(id===serial&&inputEl&&inputEl.isConnected&&!options._parsedFiles)inputEl.value=''
   }
  }
  $('workspace').onclose=()=>{serial++;clearPdfPassword();content.replaceChildren();getMail=firstPage=null}
@@ -474,21 +491,22 @@ export function setup(render,activate,hooks={}){
  if(profile.avatar&&profile.role||profile.name)changePlan('avatar',profile.avatar)
 }
 
-function askPassword(reason){
+function askPassword(reason,requestId=serial){
+ if(requestId!==serial||authMode!=='authenticated')return Promise.resolve('')
  // Reuse the in-memory batch password once on NeedPassword (reason 1). On IncorrectPassword (reason 2), clear it and re-prompt.
- if(reason===1&&cachePdfAllowed&&cachedPdfPassword)return Promise.resolve(cachedPdfPassword)
+ if(reason===1&&batchPasswordScope&&cachePdfAllowed&&cachedPdfPassword)return Promise.resolve(cachedPdfPassword)
  if(reason===2){cachedPdfPassword=''}
  const dlg=$('passwordBox')
  const label=activePdfName?` (${activePdfName})`:''
  $('pwHint').textContent=reason===2?`Incorrect password${label}. Try again.`:`This PDF${label} needs a password.`
  const reuseBox=$('pwReuse')
- if(reuseBox)reuseBox.checked=true
+ if(reuseBox){reuseBox.checked=false;reuseBox.disabled=!batchPasswordScope}
  dlg.returnValue='';dlg.showModal()
  return new Promise(resolve=>{dlg.onclose=()=>{
   const v=$('pw').value;$('pw').value=''
-  const ok=dlg.returnValue==='ok'&&!!v
-  if(ok&&reuseBox?.checked){cachedPdfPassword=v;cachePdfAllowed=true}
-  else if(ok){cachedPdfPassword='';cachePdfAllowed=false}
+  const ok=requestId===serial&&authMode==='authenticated'&&dlg.returnValue==='ok'&&!!v
+  if(ok&&batchPasswordScope&&reuseBox?.checked){cachedPdfPassword=v;cachePdfAllowed=true}
+  else if(requestId===serial){cachedPdfPassword='';cachePdfAllowed=false}
   resolve(ok?v:'')
  }})
 }
