@@ -451,6 +451,40 @@ button.budgetRow{border:0;border-radius:0;border-bottom:1px solid var(--line)}
 .pwFormatHint{margin:4px 0 10px;padding:8px 10px;border-radius:10px;background:var(--shade);border:1px solid var(--line);font-size:12px;color:var(--ink);line-height:1.45}
 .pwRefList{display:grid;gap:6px;margin:8px 0}
 .pwRefList div{padding:7px 10px;border-radius:9px;background:var(--shade);font-size:12px;line-height:1.4}
+.importActivityCard,.stmtHistoryCard,.periodAnalyticsCard{margin:16px 0}
+.importActivityCard .bar,.stmtHistoryCard .bar,.periodAnalyticsCard .bar{flex-wrap:wrap}
+.impStats,.paTotals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.paTotals{grid-template-columns:repeat(5,minmax(0,1fr))}
+.impStats>div,.paTotals>div{padding:11px 12px;border-radius:12px;background:var(--shade);border:1px solid var(--line);min-width:0}
+.impStats strong,.paTotals strong{display:block;font-size:clamp(15px,2vw,20px);margin-top:2px;overflow-wrap:anywhere}
+.impStats strong small{display:inline;font-size:12px;color:var(--muted)}
+.newBatchNote{margin:4px 0 8px}
+.stmtMiniList,.stmtList,.paPeriods{display:grid;gap:8px;margin-top:10px}
+.stmtMiniRow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:12px;background:var(--shade);border:1px solid var(--line)}
+.stmtMiniRight{text-align:right;flex-shrink:0}
+.stmtItem{padding:12px;border-radius:12px;background:var(--shade);border:1px solid var(--line);display:grid;gap:8px}
+.stmtCounts{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted)}
+.stmtCounts b{color:var(--ink)}
+.stmtStatus{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:750;vertical-align:middle}
+.stmtStatus.stOk{background:var(--wash);color:var(--accent)}
+.stmtStatus.stWarn{background:color-mix(in srgb,#d6a153 20%,var(--card));color:var(--ink);border:1px solid color-mix(in srgb,#d6a153 55%,transparent)}
+.stmtStatus.stDup{background:color-mix(in srgb,#7986df 18%,var(--card));color:var(--ink);border:1px solid color-mix(in srgb,#7986df 45%,transparent)}
+.stmtStatus.stBad{background:color-mix(in srgb,#d9534f 16%,var(--card));color:#b33a30}
+[data-theme=dark] .stmtStatus.stBad{color:#ffb3ad}
+.stmtDelBtn{min-height:34px;padding:5px 11px;font-size:12px;color:#b33a30}
+[data-theme=dark] .stmtDelBtn{color:#ffb3ad}
+.stmtWarn{color:var(--muted)}.stmtErr{color:#b33a30}[data-theme=dark] .stmtErr{color:#ffb3ad}
+.newBadge{display:inline-flex;padding:1px 6px;border-radius:999px;background:var(--accent);color:var(--bg);font-size:10px;font-weight:800;letter-spacing:.04em;vertical-align:middle}
+.txDateRow,.paControls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.txDateRow label,.paControls label{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.txDateRow input,.paControls input,.paControls select{min-height:38px;padding:6px 10px;font-size:13px;width:auto}
+.paRow{display:grid;grid-template-columns:76px 1fr auto;gap:4px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+.paRow small{grid-column:1/-1;margin:0}
+.paBar{height:8px;background:var(--line);border-radius:999px;overflow:hidden;display:block}
+.paBar i{display:block;height:100%;background:var(--accent);border-radius:inherit}
+.paSplit{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px}
+.paSplit h3{margin:0 0 6px;font-size:14px}
+@media(max-width:760px){.impStats,.paTotals{grid-template-columns:1fr 1fr}.paSplit{grid-template-columns:1fr}}
 .batchWarn{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--shade);margin:8px 0;font-size:12px}
 .batchWarn p{margin:4px 0}
 .recurringCard{margin:16px 0}

@@ -4,6 +4,7 @@ import {clientId,initGoogle,connect,findMail,configure,clearGoogle,gmailStatus,d
 import {changePlan} from './journey.js'
 import {loadAccountJson,saveAccountJson,removeAccountJson,loadGuestProfile,saveGuestProfile,escHtml as safe} from './auth.js'
 import {markAlreadyImported,lookupMerchantRule,importAccount} from './insights.js'
+import {createLedgerState,commitStatementImport,deleteStatement,getActiveAccounts} from './ledger-store.js'
 
 const PDF_PASSWORD_HINTS=[
  ['','Select bank to see common password format'],
@@ -37,7 +38,20 @@ const defaultProfile=()=>({name:'',gender:'Prefer not to say',people:'',age:'',a
 
 let authMode='gate',currentUser=null
 let profile=defaultProfile(),remember=false
-let selected='all',getMail=null,firstPage=null,serial=0,imports=[],active=false
+let selected='all',getMail=null,firstPage=null,serial=0,ledgerState=createLedgerState(),imports=ledgerState.transactions,active=false,lastImportNotice=''
+let notifyActivate=null
+export function getLedgerState(){return ledgerState}
+export function consumeImportNotice(){const msg=lastImportNotice;lastImportNotice='';return msg}
+export function removeStatementById(statementId){
+ const res=deleteStatement(ledgerState,statementId)
+ if(!res.removed)return res
+ imports=ledgerState.transactions
+ active=imports.length>0
+ if(notifyActivate){
+  notifyActivate(active?imports:null,active?res.accounts:null,{removedIds:res.removedIds,latestBatchId:ledgerState.latestBatchId,action:'delete'})
+ }
+ return res
+}
 // In-memory only password cache for multi-PDF batch imports (never persisted).
 let cachedPdfPassword='',cachePdfAllowed=false,activePdfName='',batchPasswordScope=false
 function clearPdfPassword(){cachedPdfPassword='';cachePdfAllowed=false;activePdfName='';batchPasswordScope=false}
@@ -64,7 +78,7 @@ export function resetPersonalState(){
  disconnectGmail()
  clearPdfPassword()
  authMode='gate';currentUser=null
- serial++;getMail=null;firstPage=null;imports=[];active=false;selected='all'
+ serial++;getMail=null;firstPage=null;ledgerState=createLedgerState();imports=ledgerState.transactions;active=false;selected='all';lastImportNotice=''
  profile=defaultProfile();remember=false
  const ws=$('workspace');if(ws?.open)ws.close()
  const ob=$('onboarding');if(ob?.open)ob.close()
@@ -186,6 +200,7 @@ export function openOnboarding(user,onComplete){
 
 export function setup(render,activate,hooks={}){
  initGoogle()
+ notifyActivate=activate
  const modal=$('workspace'),content=$('inner')
  const open=(tab,presetFocus='')=>{
    if(authMode==='gate')return
@@ -336,7 +351,7 @@ export function setup(render,activate,hooks={}){
     <p>PDF statements with one or two dates (Txn/Value Date), description, amount + DR/CR or sign, and optional running balance are extracted locally. Select multiple files together to reuse one in-memory PDF password across statements from the same bank. Use <b>Adjust CSV columns</b> or <b>Flip debit/credit signs</b> in the preview for non-standard exports.</p></details>
     ${pwReferenceHtml()}
     <div id="preview" role="status"></div>`
-    $('example').onclick=async()=>{try{await read(await (await fetch('./sample.csv')).text(),false,'Sample CSV')}catch{if($('preview'))$('preview').textContent='Sample unavailable.'}}
+    $('example').onclick=async()=>{try{await read(await (await fetch('./sample.csv')).text(),false,'Sample CSV',{fileName:'sample.csv'})}catch{if($('preview'))$('preview').textContent='Sample unavailable.'}}
     if($('guestImportLogin'))$('guestImportLogin').onclick=()=>{modal.close();hooks.onOpenLogin?.()}
     if($('file'))$('file').onchange=async e=>{
      const user=currentUser;if(authMode!=='authenticated'||!user)return
@@ -353,8 +368,11 @@ export function setup(render,activate,hooks={}){
       try{
        const data=pdf?new Uint8Array(await f.arrayBuffer()):await f.text()
        if(selectionId!==serial||currentUser!==user||authMode!=='authenticated'||!e.target.isConnected)return
-       await read(data,pdf,pdf?'PDF':'CSV')
-      }catch{if(selectionId===serial&&$('preview'))$('preview').textContent='File could not be opened.'}
+       await read(data,pdf,pdf?'PDF':'CSV',{fileName:f.name})
+      }catch(err){
+       commitStatementImport(ledgerState,{fileName:f.name,source:pdf?'PDF':'CSV',bank:detectBankHint(f.name)||$('bankName')?.value.trim()||'Main account',account:$('bankName')?.value.trim()||f.name,accountType:$('bankKind')?.value||'Savings',rows:[],errors:[err?.message||'File could not be opened.']})
+       if(selectionId===serial&&$('preview'))$('preview').textContent='File could not be opened.'
+      }
       finally{if(selectionId===serial||selectionId+1===serial)activePdfName=''}
       return
      }
@@ -411,13 +429,37 @@ export function setup(render,activate,hooks={}){
     const list=chosen()
     if(imports.length+list.length>5000)return alert('Limit this session to 5,000 rows.')
     if(imports.length&&imports.some(t=>(t.source==='Sample CSV')!==(source==='Sample CSV')))return alert('Clear the current session before switching between sample and personal statements.')
-    for(const t of list){
-     imports.push({...t,source,id:'p'+String(imports.length).padStart(6,'0')})
+    const bankLabel=(detectedFormat&&detectedFormat!=='Generic CSV'&&detectedFormat!=='Bank/card PDF')?detectedFormat:($('bankName')?.value.trim()||list[0]?.account||'Main account')
+    const acctLabel=$('bankName')?.value.trim()||list[0]?.account||'Main account'
+    const acctKind=$('bankKind')?.value||list[0]?.type||'Savings'
+    const res=commitStatementImport(ledgerState,{
+     fileName:options.fileName||source,
+     source,
+     bank:bankLabel,
+     account:acctLabel,
+     accountType:acctKind,
+     rows:list.map(t=>({...t,source})),
+     unmatchedCount:miss.length
+    })
+    imports=ledgerState.transactions
+    lastImportNotice=`${res.statement.fileName}: ${res.status} · +${res.added.length} added${res.duplicateRows.length?`, ${res.duplicateRows.length} duplicate skipped`:''}${miss.length?`, ${miss.length} unmatched`:''}.`
+    if(res.added.length){
+     active=true
+     activate(imports,res.accounts,{latestBatchId:ledgerState.latestBatchId,action:'import',status:res.status})
+     modal.close();scrollTo(0,0)
+    }else{
+     box.innerHTML=`<div class="batchWarn"><b>${safe(res.status)}</b><p>${safe(lastImportNotice)}</p></div>`
+     render()
     }
-    const accounts=[...new Map(imports.map(t=>[t.accountId,{id:t.accountId,name:t.account,type:t.type,bank:t.account,last4:'—'}])).values()]
-    active=true;activate(imports,accounts);modal.close();scrollTo(0,0)
    }
-  }catch(e){if(id===serial)box.textContent=pdf?'Unable to read this PDF. Check the password or use CSV. '+(e.message||''):e.message}
+  }catch(e){
+   if(id===serial){
+    if(authMode==='authenticated'&&source!=='Sample CSV'){
+     commitStatementImport(ledgerState,{fileName:options.fileName||source,source,bank:detectBankHint(options.fileName||'')||'Unknown',account:$('bankName')?.value.trim()||options.fileName||source,accountType:$('bankKind')?.value||'Savings',rows:[],errors:[e.message||'Parse failed']})
+    }
+    box.textContent=pdf?'Unable to read this PDF. Check the password or use CSV. '+(e.message||''):e.message
+   }
+  }
  }
  async function readBatch(files,user,inputEl,options={}){
   const box=$('preview');if(!box||authMode!=='authenticated'||currentUser!==user)return
@@ -497,13 +539,43 @@ export function setup(render,activate,hooks={}){
     const list=chosen()
     if(imports.length+list.length>5000)return alert('Limit this session to 5,000 rows.')
     if(imports.length&&imports.some(t=>t.source==='Sample CSV'))return alert('Clear the current session before switching between sample and personal statements.')
+    const byFile=new Map()
     for(const t of list){
-     const {_source,_file,...clean}=t
-     imports.push({...clean,source:_source||'Statement',id:'p'+String(imports.length).padStart(6,'0')})
+     const fname=t._file||'batch-file'
+     if(!byFile.has(fname))byFile.set(fname,[])
+     byFile.get(fname).push(t)
     }
-    const accounts=[...new Map(imports.map(t=>[t.accountId,{id:t.accountId,name:t.account,type:t.type,bank:t.account,last4:'—'}])).values()]
+    let totalAdded=0,totalDup=0
+    for(const e of errors){
+     commitStatementImport(ledgerState,{fileName:e.name,source:/\.pdf$/i.test(e.name)?'PDF':'CSV',bank:detectBankHint(e.name)||'Unknown',account:e.name,rows:[],errors:[e.msg]})
+    }
+    for(const [fname,fileRows] of byFile){
+     const src=fileRows[0]?._source||'Statement'
+     const fileMiss=miss.filter(m=>m.startsWith(fname+': ')).length
+     const bankLabel=detectBankHint(fname)||fileRows[0]?.account||fname
+     const cleanRows=fileRows.map(({_source,_file,...clean})=>({...clean,source:src,bank:bankLabel}))
+     const res=commitStatementImport(ledgerState,{
+      fileName:fname,
+      source:src,
+      bank:bankLabel,
+      account:cleanRows[0]?.account||fname,
+      accountType:cleanRows[0]?.type||'savings',
+      rows:cleanRows,
+      unmatchedCount:fileMiss
+     })
+     totalAdded+=res.added.length
+     totalDup+=res.duplicateRows.length
+    }
+    imports=ledgerState.transactions
+    lastImportNotice=`Batch complete: ${byFile.size} statement${byFile.size===1?'':'s'} processed · +${totalAdded} added${totalDup?`, ${totalDup} duplicate skipped`:''}${errors.length?`, ${errors.length} failed`:''}.`
     clearPdfPassword()
-    active=true;activate(imports,accounts);modal.close();scrollTo(0,0)
+    if(imports.length){
+     active=true
+     activate(imports,getActiveAccounts(ledgerState),{latestBatchId:ledgerState.latestBatchId,action:'import'})
+     modal.close();scrollTo(0,0)
+    }else{
+     render()
+    }
    }
   }catch(e){
    if(id===serial)box.textContent=e.message||'Files could not be opened.'
@@ -516,7 +588,7 @@ export function setup(render,activate,hooks={}){
  $('closeWork').onclick=()=>modal.close()
  document.addEventListener('click',e=>{
   const b=e.target.closest('[data-pane]');if(b)open(b.dataset.pane,b.dataset.presetGoal||'')
-  if(e.target.id==='clearData'&&active&&confirm('Remove all imported transactions and return to the demo?')){imports=[];active=false;activate(null);scrollTo(0,0)}
+  if(e.target.id==='clearData'&&active&&confirm('Remove all imported transactions and return to the demo?')){ledgerState=createLedgerState();imports=ledgerState.transactions;active=false;lastImportNotice='';activate(null);scrollTo(0,0)}
  })
  document.addEventListener('change',e=>{if(e.target.id==='goalList'){selected=e.target.value;render()}})
  if(profile.avatar&&profile.role||profile.name)changePlan('avatar',profile.avatar)
