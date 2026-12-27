@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {
   normalizeMerchant,
+  importAccount,
   markAlreadyImported,
   detectRecurring,
   loadMerchantRules,
@@ -85,3 +86,22 @@ assert.match(csv, /^Date,Time,Merchant,Direction,Amount \(INR\)/)
 assert.match(csv, /"Blinkit, Inc",debit,2420\.00,Spending,Groceries,Household,Me,Household,HDFC Savings,D7,CSV/)
 
 console.log('PASS insights: recurring detector, re-import duplicate guard, sub-isolated merchant rules, safe CSV export')
+
+
+// V23 review regressions: resolve account identity before comparing fingerprints.
+const purchase={date:'2026-12-01',merchant:'Metro',amount:100,direction:'debit',reference:''}
+const bankA=importAccount(purchase,'HDFC','Savings')
+const bankB=importAccount(purchase,'SBI','Savings')
+const cardA=importAccount(purchase,'HDFC','Credit card')
+assert.equal(markAlreadyImported([bankB,cardA],[bankA]).duplicateCount,0)
+assert.equal(markAlreadyImported([bankA],[bankA]).duplicateCount,1)
+assert.equal(importAccount(purchase,'','', 'Dec statement.pdf').account,'Dec statement.pdf')
+assert.equal(importAccount({...purchase,account:'Original',type:'Credit card'},'Renamed','Savings').accountId,'savings-Renamed')
+const twice=['2026-10-01','2026-10-15','2026-11-01','2026-11-15'].map(date=>({...purchase,date,merchant:'Example bill',kind:'spend'}))
+assert.equal(detectRecurring(twice).totalMonthly,200)
+assert.equal(detectRecurring(twice.map(t=>({...t,kind:'emi'}))).totalMonthly,200)
+assert.equal(detectRecurring(twice.map((t,i)=>({...t,accountId:i%2?'B':'A'}))).items.length,2)
+assert.equal(csvSafeCell(' =1+1'),"' =1+1")
+assert.equal(csvSafeCell('\uFEFF@SUM(A1)'),"'\uFEFF@SUM(A1)")
+assert.equal(csvSafeCell('\n=1'), String.fromCharCode(34,39,10)+'=1'+String.fromCharCode(34))
+console.log('PASS V23 review: account-level dedupe, monthly bill totals, EMI, CSV whitespace protection')
