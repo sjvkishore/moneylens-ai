@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { parseLines, detectHeaders } from './dist/statements.js'
+
+// 1. Regression: built-in sample.csv (11 rows, December debit total = ₹7,380)
+const sample = await readFile(new URL('./dist/sample.csv', import.meta.url), 'utf8')
+const sRes = parseLines(sample.split(/\r?\n/), false)
+assert.equal(sRes.rows.length, 11)
+assert.equal(sRes.miss.length, 0)
+const decDebit = sRes.rows.filter(r => r.date.startsWith('2026-12') && r.direction === 'debit').reduce((s, r) => s + r.amount, 0)
+assert.equal(decDebit, 7380)
+
+// 2. HDFC Bank CSV with metadata preamble + UTF-8 BOM + running balance
+const hdfc = [
+  '\uFEFFHDFC Bank Ltd.,Savings Account Statement',
+  'Account No: XXXX1234',
+  '',
+  'Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance',
+  '01/12/26,SALARY CREDIT,REF001,01/12/26,,50000.00,70000.00',
+  '02/12/26,UPI-SWIGGY-BANGALORE,REF002,02/12/26,450.50,,69549.50',
+  '05/12/26,POS MYNTRA,REF003,05/12/26,2000.00,,67549.50'
+]
+const hRes = parseLines(hdfc, false)
+assert.equal(hRes.detectedFormat, 'HDFC Bank')
+assert.equal(hRes.rows.length, 3)
+assert.equal(hRes.rows[0].direction, 'credit')
+assert.equal(hRes.rows[1].direction, 'debit')
+assert.equal(hRes.rows[1].category, 'Food & dining')
+assert.equal(hRes.balanceCheck.mismatches, 0)
+assert.equal(hRes.balanceCheck.matched, 2)
+
+// 3. ICICI Bank CSV (Transaction Remarks, Deposits before Withdrawals)
+const icici = [
+  'ICICI Bank Savings Statement',
+  'Value Date,Transaction Date,Cheque Number,Transaction Remarks,Deposits (Cr),Withdrawals (Dr),Balance',
+  '01-Dec-2026,01-Dec-2026,-,NEFT PAYROLL,80000.00,0.00,85000.00',
+  '03-Dec-2026,03-Dec-2026,UPI99,UPI/ZEPTO GROCERIES,0.00,620.00,84380.00'
+]
+const iRes = parseLines(icici, false)
+assert.equal(iRes.detectedFormat, 'ICICI Bank')
+assert.equal(iRes.rows.length, 2)
+assert.equal(iRes.rows[0].direction, 'credit')
+assert.equal(iRes.rows[1].direction, 'debit')
+assert.equal(iRes.rows[1].amount, 620)
+assert.equal(iRes.balanceCheck.mismatches, 0)
+
+// 4. SBI CSV (Txn Date, Ref No./Cheque No.)
+const sbi = [
+  'State Bank of India',
+  'Txn Date,Value Date,Description,Ref No./Cheque No.,Debit,Credit,Balance',
+  '10 Dec 2026,10 Dec 2026,WDL TFR UPI/IRCTC,UTR123,1250.00,-,18750.00',
+  '11 Dec 2026,11 Dec 2026,DEP TFR INTEREST,INT01,Nil,320.00,19070.00'
+]
+const sbiRes = parseLines(sbi, false)
+assert.equal(sbiRes.detectedFormat, 'SBI')
+assert.equal(sbiRes.rows.length, 2)
+assert.equal(sbiRes.rows[0].category, 'Transport')
+assert.equal(sbiRes.balanceCheck.mismatches, 0)
+
+// 5. Axis Bank CSV with Init. Br + Kotak inline Cr/Dr + flipSigns (Actual Budget pattern)
+const axis = [
+  'Tran Date,Chq No,Particulars,Debit,Credit,Balance,Init. Br',
+  '12-12-2026,123,APOLLO PHARMACY,850.00,,9150.00,001'
+]
+const aRes = parseLines(axis, false)
+assert.equal(aRes.detectedFormat, 'Axis Bank')
+assert.equal(aRes.rows[0].category, 'Health')
+
+const card = [
+  'Date,Merchant Name,Amount',
+  '05/12/2026,AMAZON PAY INDIA,"1,299.00 Dr"',
+  '07/12/2026,PAYMENT RECEIVED,"1,299.00 Cr"',
+  '08/12/2026,REFUND MYNTRA,(500.00)'
+]
+const cRes = parseLines(card, false)
+assert.equal(cRes.rows.length, 3)
+assert.deepEqual(cRes.rows.map(r => r.direction), ['debit', 'credit', 'debit'])
+assert.deepEqual(cRes.rows.map(r => r.amount), [1299, 1299, 500])
+
+const flipped = parseLines([
+  'Date,Description,Amount',
+  '05/12/2026,SWIGGY,450.00',
+  '07/12/2026,PAYMENT THANK YOU,-450.00'
+], false, { flipSigns: true })
+assert.deepEqual(flipped.rows.map(r => r.direction), ['debit', 'credit'])
+
+// 6. Manual CSV column mapping override (Actual Budget pattern)
+const custom = [
+  'ColA,ColB,ColC,ColD',
+  '15/12/2026,DMART READY,1200.00,DR'
+]
+assert.equal(detectHeaders(custom), null) // custom headers need mapping
+const mapped = parseLines([
+  'Date,Details,Value,Flag',
+  '15/12/2026,DMART READY,1200.00,DR'
+], false, { mapping: { date: 0, merchant: 1, amount: 2, direction: 3 } })
+assert.equal(mapped.rows.length, 1)
+assert.equal(mapped.rows[0].direction, 'debit')
+assert.equal(mapped.rows[0].category, 'Shopping')
+
+// 7. Indian PDF lines: 2 dates (Txn/Value), time, Cr/Dr, trailing balance, noise skipping
+const pdfSample = [
+  'Page 1 of 2',
+  'Credit Card Statement Summary',
+  '01/12/2026 01/12/2026 UPI/ZOMATO ORDER 499.00 DR 14,501.00',
+  '03 Dec 2026 14:22:10 AMAZON PAY INDIA 1,299.00 DR',
+  '05/12/2026 PAYMENT RECEIVED 1,798.00 CR',
+  'Opening Balance 15,000.00',
+  'Closing Balance 15,000.00'
+]
+const pRes = parseLines(pdfSample, true)
+assert.equal(pRes.rows.length, 3)
+assert.equal(pRes.miss.length, 0)
+assert.equal(pRes.rows[0].direction, 'debit')
+assert.equal(pRes.rows[0].amount, 499)
+assert.equal(pRes.rows[1].time, '14:22')
+assert.equal(pRes.rows[2].direction, 'credit')
+
+// 8. Balance mismatch detection catches corrupted running balance
+const badBal = [
+  'Date,Description,Debit,Credit,Balance',
+  '01/12/2026,A,100,,900',
+  '02/12/2026,B,200,,500' // expected 700, got 500
+]
+const bRes = parseLines(badBal, false)
+assert.equal(bRes.balanceCheck.mismatches, 1)
+assert.equal(bRes.rows[0].category, 'Uncategorised')
+
+console.log('PASS statements: sample.csv, HDFC, ICICI, SBI, Axis, Card Cr/Dr, flipSigns, manual mapping, PDF 2-date, balance check')

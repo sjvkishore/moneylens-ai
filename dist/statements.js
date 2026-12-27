@@ -1,90 +1,301 @@
 import {predict} from './categories.js'
+
+const MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec']
+const DATE_HEADER_RE = /^(date|transactiondate|txndate|trandate|transdate|postingdate|valuedate|valuedt|txndatetime|dateoftransaction|bookingdate)$/
+const DESC_HEADER_RE = /^(merchant|merchantname|description|transactiondescription|narration|particulars|payee|details|transactiondetails|remarks|transactionremarks|memo|chqremarks)$/
+const REF_HEADER_RE = /^(reference|referenceno|referencenumber|ref|refno|utr|utrno|rrn|transactionid|txnid|transactionref|chqrefno|chqno|chequeno|chequenumber|docref|instrumentid)$/
+const DEBIT_HEADER_RE = /^(debit|withdrawalamt|withdrawalamount|withdrawaldr|withdrawalsdr|withdrawals|withdrawal|debitamt|debitamount|debitinr|debitrs|outflow|dr|paidout|spent)$/
+const CREDIT_HEADER_RE = /^(credit|depositamt|depositamount|depositcr|depositscr|deposits|deposit|creditamt|creditamount|creditinr|creditrs|inflow|cr|paidin|received)$/
+const AMOUNT_HEADER_RE = /^(amount|amountinr|amountinrs|amountrs|amountind|amountwithdrcr|amt|value|txnamount|transactionamount|billingamount)$/
+const DIR_HEADER_RE = /^(direction|type|drcr|crdr|drcrflag|crdrindicator|debitcredit|debitcreditindicator|indicator|transactiontype|txntype|entrytype)$/
+const BAL_HEADER_RE = /^(balance|closingbalance|closingbal|runningbalance|availablebalance|balanceinr|bal)$/
+const PDF_NOISE_RE = /^(page\s+\d+|opening\s+balance|closing\s+balance|brought\s+forward|carried\s+forward|total\b|statement\s+summary|account\s+summary|generated\s+on|this\s+is\s+a\s+computer)/i
+
+function normHeader(v){
+  return String(v||'').replace(/^\uFEFF/,'').toLowerCase().replace(/[^a-z0-9]/g,'')
+}
+
 function dateOf(value){
- let v=value.trim().split(/\s+/)[0].split(/[./-]/)
- if(v.length!==3)return
- let [d,m,y]=v[0].length===4?v.reverse():v
- if(y.length===2)y='20'+y
- if(/[a-z]/i.test(m))m=String(1+'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(m.toLowerCase().slice(0,3)))
- if(!/^\d{4}$/.test(y)||!/^\d{1,2}$/.test(d)||!/^\d{1,2}$/.test(m)||+y<1900)return
- let iso=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')
- const t=new Date(iso+'T00:00Z')
- return isFinite(+t)&&t.toISOString().startsWith(iso)?iso:null
-}
-function cash(v){
- const s=(v||'').replace(/^(?:INR|Rs\.?|₹)\s*/i,'').replace(/,/g,'').trim()
- return /^[+-]?\d{1,11}(?:\.\d{1,2})?$/.test(s)?Number(s):NaN
-}
-function cells(s,sep){
- const a=[];let q=false,v=''
- for(let i=0;i<s.length;i++){
-  if(s[i]==='"'){if(q&&s[i+1]==='"'){i++;v+='"'}else q=!q}
-  else if(!q&&s[i]===sep){a.push(v.trim());v=''}
-  else v+=s[i]
- }
- return q?[]:a.concat(v.trim())
-}
-export function parseLines(lines,pdf=false){
- const rows=[],miss=[];let header,sep
- for(const raw of lines){
-  let line=raw.trim()
-  if(!line)continue
-  let date,merchant,amount,dir,category,reference,time,account,type
-  if(pdf){
-   const m=line.match(/^(\S+)\s+(.+?)\s+(?:(debit|credit|dr|cr)\s+)?(?:₹|INR|Rs\.?)?\s*([+-]?[\d,]+(?:\.\d{1,2})?)\s*(dr|cr|debit|credit)?(?:\s+[\d,]+(?:\.\d{1,2})?)?$/i)
-   if(!m||!(m[3]||m[5]||/^[+-]/.test(m[4]))){if(/^\d/.test(line))miss.push(line);continue}
-   date=dateOf(m[1]);merchant=m[2];amount=cash(m[4]);dir=m[3]||m[5]||(amount<0?'dr':'cr')
+  if(!value)return null
+  const clean=String(value).replace(/^\uFEFF/,'').trim().replace(/,/g,' ')
+  // Handle "02 Dec 2026" / "2-Dec-2026" / "02/12/2026" / "2026-12-02" / "02/12/26 14:23"
+  let d,m,y
+  let textMatch=clean.match(/^(\d{1,2})[\s./-]+([a-zA-Z]{3,9})[\s./-]+(\d{2,4})/)
+  if(textMatch){
+    d=textMatch[1]
+    const idx=MONTHS.indexOf(textMatch[2].toLowerCase().slice(0,3))
+    if(idx<0)return null
+    m=String(idx+1)
+    y=textMatch[3]
   }else{
-   if(!header){
-    sep=line.includes('\t')?'\t':line.includes(';')?';':','
-    const h=cells(line,sep).map(v=>v.toLowerCase().replace(/[^a-z]/g,''))
-    if(h.some(v=>/^(date|transactiondate|txndate|postingdate)$/.test(v)))header=h
-    continue
-   }
-   const c=cells(line,sep)
-   if(c.length!==header.length){miss.push(line);continue}
-   const get=re=>c[header.findIndex(v=>re.test(v))]||''
-   date=dateOf(get(/^(date|transactiondate|txndate|postingdate)$/))
-   merchant=get(/^(merchant|description|narration|particulars|payee|details|transactiondetails|remarks)$/)
-   category=get(/^category$/);reference=get(/^(reference|ref|utr|transactionid|refno|chqrefno)$/)
-   account=get(/^(account|bank)$/);type=get(/^accounttype$/);time=get(/^time$/)
-   const debit=get(/^(debit|withdrawal)(amt|amount|inr)?$/),credit=get(/^(credit|deposit)(amt|amount|inr)?$/)
-   if(debit||credit){
-    const d=debit?cash(debit):0,b=credit?cash(credit):0
-    if(!isFinite(d+b)||!!d===!!b){miss.push(line);continue}
-    amount=d||b;dir=d?'dr':'cr'
-   }else{
-    const val=get(/^(amount|amountinr|transactionamount)$/)
-    amount=cash(val);dir=get(/^(direction|type|drcr|crdr|debitcredit)$/)||(amount<0?'dr':'cr')
-   }
+    const token=clean.split(/\s+/)[0]
+    const parts=token.split(/[./-]/)
+    if(parts.length!==3)return null
+    ;[d,m,y]=parts[0].length===4?parts.reverse():parts
+    if(/[a-z]/i.test(m)){
+      const idx=MONTHS.indexOf(m.toLowerCase().slice(0,3))
+      if(idx<0)return null
+      m=String(idx+1)
+    }
   }
-  const direction=/^(debit|dr|d|expense)$/i.test(dir)?'debit':/^(credit|cr|c|income)$/i.test(dir)?'credit':''
-  if(!date||!merchant||!amount||!direction){miss.push(line);continue}
-  const inferred=category?null:predict(merchant)
-  rows.push({date,merchant:merchant.slice(0,180),amount:Math.abs(amount),direction,category:category||inferred.label,categoryHint:inferred?.name?{label:inferred.label,example:inferred.name,similarity:Math.round(inferred.score*100)}:null,reference,time:/^([01]\d|2[0-3]):[0-5]\d$/.test(time)?time:'00:00',account,type,channel:'Statement'})
- }
- if(!pdf&&!header)throw Error('Missing Date column. Check the CSV example.')
- return {rows,miss}
+  if(y.length===2)y='20'+y
+  if(!/^\d{4}$/.test(y)||!/^\d{1,2}$/.test(d)||!/^\d{1,2}$/.test(m)||+y<1900)return null
+  const iso=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')
+  const t=new Date(iso+'T00:00Z')
+  return isFinite(+t)&&t.toISOString().startsWith(iso)?iso:null
 }
-export async function pdfLines(bytes,pass){
- const pdf=await import('./pdf.min.mjs')
- pdf.GlobalWorkerOptions.workerSrc=new URL('./pdf.worker.min.mjs',import.meta.url).href
- const job=pdf.getDocument({data:bytes,isEvalSupported:false,stopAtErrors:true})
- let rejectCancel;const cancelled=new Promise((_,reject)=>{rejectCancel=reject})
- job.onPassword=async(update,reason)=>{const pw=await pass(reason);if(pw)update(pw);else {rejectCancel(Error('Unlock cancelled.'));job.destroy()}}
- const doc=await Promise.race([job.promise,cancelled]),lines=[]
- try{
- if(doc.numPages>100)throw Error('Limit each PDF to 100 pages.')
- for(let i=1;i<=doc.numPages;i++){
-  const page=await doc.getPage(i),groups=[]
-  for(const item of (await page.getTextContent()).items){
-   if(!item.str?.trim())continue
-   let [x,y]=item.transform.slice(4)
-   let g=groups.find(g=>Math.abs(g.y-y)<2)
-   if(!g){g={y,items:[]};groups.push(g)}
-   g.items.push({x,str:item.str.trim()})
+
+// Parse INR/bank amount cell with optional currency prefix, commas, parenthesized negative, or trailing DR/CR.
+function parseAmountCell(raw){
+  if(raw===null||raw===undefined)return {empty:true,value:0,dir:''}
+  let s=String(raw).replace(/^\uFEFF/,'').replace(/\u00a0/g,' ').trim()
+  if(!s||/^(-|--|nil|n\/a|na)$/i.test(s))return {empty:true,value:0,dir:''}
+  let dir='',neg=false
+  const trail=s.match(/\s*(?:\(?\s*(dr|cr|debit|credit)\s*\)?)$/i)
+  if(trail){dir=trail[1].toLowerCase();s=s.slice(0,trail.index).trim()}
+  const lead=s.match(/^(?:(dr|cr|debit|credit)\s+)/i)
+  if(lead&&!dir){dir=lead[1].toLowerCase();s=s.slice(lead[0].length).trim()}
+  if(/^\(.*\)$/.test(s)){neg=true;s=s.slice(1,-1).trim()}
+  s=s.replace(/^(?:INR|Rs\.?|₹)\s*/i,'').replace(/,/g,'').replace(/\s+/g,'').trim()
+  if(!/^[+-]?\d{1,12}(?:\.\d{1,2})?$/.test(s))return {empty:false,value:NaN,dir:''}
+  const num=Number(s)*(neg?-1:1)
+  if(!Number.isFinite(num))return {empty:false,value:NaN,dir:''}
+  if(num===0)return {empty:true,value:0,dir:''}
+  return {empty:false,value:num,dir}
+}
+
+function cells(s,sep){
+  const a=[];let q=false,v=''
+  for(let i=0;i<s.length;i++){
+    if(s[i]==='"'){if(q&&s[i+1]==='"'){i++;v+='"'}else q=!q}
+    else if(!q&&s[i]===sep){a.push(v.trim());v=''}
+    else v+=s[i]
   }
-  for(const g of groups.sort((a,b)=>b.y-a.y))lines.push(g.items.sort((a,b)=>a.x-b.x).map(i=>i.str).join(' '))
- }
- return lines
- }finally{await doc.destroy()}
+  return q?[]:a.concat(v.trim())
+}
+
+function detectSep(line){
+  const tabs=(line.match(/\t/g)||[]).length
+  const semis=(line.match(/;/g)||[]).length
+  const commas=(line.match(/,/g)||[]).length
+  if(tabs>commas&&tabs>=semis)return '\t'
+  if(semis>commas&&semis>0)return ';'
+  return ','
+}
+
+function detectBankFormat(rawHeaders,preamble,pdf,isCard){
+  const h=rawHeaders.map(normHeader).join('|')
+  const meta=preamble.join(' ').toLowerCase()
+  if(meta.includes('hdfc')||(h.includes('narration')&&h.includes('valuedt')&&h.includes('withdrawalamt')))return 'HDFC Bank'
+  if(meta.includes('icici')||(h.includes('transactionremarks')&&h.includes('withdrawal')))return 'ICICI Bank'
+  if(meta.includes('state bank')||meta.includes('sbi')||(h.includes('txndate')&&h.includes('refnochequeno')))return 'SBI'
+  if(meta.includes('axis')||(h.includes('trandate')&&h.includes('initbr')))return 'Axis Bank'
+  if(meta.includes('kotak'))return 'Kotak Mahindra Bank'
+  if(meta.includes('onecard')||meta.includes('amex')||meta.includes('american express'))return 'Credit card statement'
+  if(pdf)return isCard?'Credit card PDF':'Bank/card PDF'
+  return 'Generic CSV'
+}
+
+// Inspect CSV lines to find the header row (skipping HDFC/SBI/ICICI metadata preamble rows).
+export function detectHeaders(lines){
+  const cleaned=(lines||[]).map(l=>String(l||'').replace(/^\uFEFF/,'').trim()).filter(Boolean)
+  for(let i=0;i<Math.min(cleaned.length,30);i++){
+    const line=cleaned[i]
+    const sep=detectSep(line)
+    const raw=cells(line,sep)
+    if(raw.length<3)continue
+    const norm=raw.map(normHeader)
+    if(norm.some(v=>DATE_HEADER_RE.test(v))&&norm.some(v=>DESC_HEADER_RE.test(v)||AMOUNT_HEADER_RE.test(v)||DEBIT_HEADER_RE.test(v)||CREDIT_HEADER_RE.test(v))){
+      return {index:i,sep,headers:raw,norm,preamble:cleaned.slice(0,i)}
+    }
+  }
+  return null
+}
+
+function normDirection(raw){
+  if(/^(debit|dr|d|expense|withdrawal|outflow|spent)$/i.test(raw))return 'debit'
+  if(/^(credit|cr|c|income|deposit|inflow|received|refund)$/i.test(raw))return 'credit'
+  return ''
+}
+
+function flipDirection(dir){
+  return dir==='debit'?'credit':dir==='credit'?'debit':dir
+}
+
+function extractTime(str){
+  const m=String(str||'').match(/\b([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\b/)
+  return m?m[1]+':'+m[2]:'00:00'
+}
+
+function checkRunningBalances(rows){
+  const withBal=rows.filter(r=>typeof r.balance==='number'&&Number.isFinite(r.balance))
+  if(withBal.length<2)return null
+  let checked=0,mismatches=0
+  // Detect ascending vs descending chronological order by comparing endpoints
+  const checkSeq=seq=>{
+    let ok=0,bad=0
+    for(let i=1;i<seq.length;i++){
+      const prev=seq[i-1],curr=seq[i]
+      const delta=curr.direction==='credit'?curr.amount:-curr.amount
+      const expected=Math.round((prev.balance+delta)*100)/100
+      if(Math.abs(expected-curr.balance)<=0.05)ok++;else bad++
+    }
+    return {ok,bad}
+  }
+  const fwd=checkSeq(withBal),rev=checkSeq([...withBal].reverse())
+  const best=rev.ok>fwd.ok?rev:fwd
+  checked=best.ok+best.bad;mismatches=best.bad
+  return {checked,matched:best.ok,mismatches}
+}
+
+export function parseLines(lines,pdf=false,options={}){
+  const rows=[],miss=[]
+  const flipSigns=!!options.flipSigns
+  const map=options.mapping||null
+  let header=null,sep=',',rawHeaders=[],preamble=[],detectedFormat='',startIndex=0
+
+  if(!pdf){
+    const detected=detectHeaders(lines)
+    if(!detected)throw Error('Missing Date column. Try Adjust CSV columns or check the CSV template.')
+    header=detected.norm;rawHeaders=detected.headers;sep=detected.sep;preamble=detected.preamble
+    detectedFormat=detectBankFormat(rawHeaders,preamble,false,false)
+    startIndex=detected.index+1
+  }else{
+    detectedFormat=detectBankFormat([],lines.slice(0,12),true,/credit\s*card|card\s+statement|total\s+amount\s+due/i.test(lines.slice(0,25).join(' ')))
+  }
+
+  const nonEmpty=(lines||[]).map(l=>String(l||'').replace(/^\uFEFF/,'').trim()).filter(Boolean)
+  const iterLines=pdf?nonEmpty:nonEmpty.slice(startIndex)
+
+  const colIndex=(key,re)=>{
+    if(map&&Object.hasOwn(map,key)){
+      const v=map[key]
+      if(v===''||v===null||v===undefined||Number(v)<0)return -1
+      return Number(v)
+    }
+    return header.findIndex(v=>re.test(v))
+  }
+
+  const idxDate=pdf?-1:colIndex('date',DATE_HEADER_RE)
+  const idxDesc=pdf?-1:colIndex('merchant',DESC_HEADER_RE)
+  const idxCat=pdf?-1:colIndex('category',/^category$/)
+  const idxRef=pdf?-1:colIndex('reference',REF_HEADER_RE)
+  const idxAcct=pdf?-1:colIndex('account',/^(account|bank|accountname)$/)
+  const idxType=pdf?-1:colIndex('type',/^accounttype$/)
+  const idxTime=pdf?-1:colIndex('time',/^time$/)
+  const idxDebit=pdf?-1:colIndex('debit',DEBIT_HEADER_RE)
+  const idxCredit=pdf?-1:colIndex('credit',CREDIT_HEADER_RE)
+  const idxAmt=pdf?-1:colIndex('amount',AMOUNT_HEADER_RE)
+  const idxDir=pdf?-1:colIndex('direction',DIR_HEADER_RE)
+  const idxBal=pdf?-1:colIndex('balance',BAL_HEADER_RE)
+
+  for(const line of iterLines){
+    let date,merchant,amount,dir,category='',reference='',time='00:00',account='',type='',balance=undefined
+    if(pdf){
+      if(PDF_NOISE_RE.test(line))continue
+      // Strip optional second date (Value Date) used by SBI/Axis/ICICI PDFs, plus optional HH:MM(:SS)
+      let rest=line
+      const d1=rest.match(/^(\d{1,2}[\s./-]+(?:[a-zA-Z]{3,9}|\d{1,2})[\s./-]+\d{2,4}|\d{4}[./-]\d{1,2}[./-]\d{1,2})\s+(.*)$/)
+      if(!d1)continue
+      date=dateOf(d1[1])
+      rest=d1[2].trim()
+      const d2=rest.match(/^(\d{1,2}[./-](?:[a-zA-Z]{3,9}|\d{1,2})[./-]\d{2,4}|\d{4}[./-]\d{1,2}[./-]\d{1,2})\s+(.*)$/)
+      if(d2&&dateOf(d2[1]))rest=d2[2].trim()
+      const tMatch=rest.match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\s+(.*)$/)
+      if(tMatch){time=tMatch[1]+':'+tMatch[2];rest=tMatch[3].trim()}
+      // Match trailing amount + optional Cr/Dr + optional closing balance (+ optional Cr/Dr)
+      const amtMatch=rest.match(/^(.+?)\s+(?:(debit|credit|dr|cr)\s+)?(?:₹|INR|Rs\.?)?\s*(\(?[+-]?[\d,]+(?:\.\d{1,2})?\)?)\s*(dr|cr|debit|credit)?(?:\s+(?:₹|INR|Rs\.?)?\s*[\d,]+(?:\.\d{1,2})?\s*(?:dr|cr)?)?$/i)
+      if(!amtMatch){if(/\d/.test(rest))miss.push(line);continue}
+      const parsed=parseAmountCell((amtMatch[2]?amtMatch[2]+' ':'')+amtMatch[3]+(amtMatch[4]?' '+amtMatch[4]:''))
+      if(parsed.empty||!Number.isFinite(parsed.value)){miss.push(line);continue}
+      merchant=amtMatch[1].trim()
+      amount=Math.abs(parsed.value)
+      dir=parsed.dir||(parsed.value<0?'dr':(flipSigns?'dr':'cr'))
+      if(!parsed.dir&&parsed.value>0&&!amtMatch[2]&&!amtMatch[4]&&!/^[+-]/.test(amtMatch[3].replace(/^\(/,''))){
+        // Unsigned single amount on credit card PDFs is ambiguous unless Cr/Dr/sign is present; skip noise lines quietly
+        if(/credit\s*card/i.test(detectedFormat))dir='dr'
+        else{miss.push(line);continue}
+      }
+      // Capture trailing running balance when present
+      const balTail=rest.match(/\s+(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?$/i)
+      if(balTail&&amtMatch[0]!==rest&&balTail[1]){
+        const b=parseAmountCell(balTail[1])
+        if(!b.empty&&Number.isFinite(b.value))balance=b.value
+      }
+    }else{
+      const c=cells(line,sep)
+      if(!c.length||c.every(v=>!v))continue
+      // Skip repeated headers or footer summary lines cleanly
+      if(c.length===header.length&&DATE_HEADER_RE.test(normHeader(c[idxDate]??'')))continue
+      if(c.length<Math.max(idxDate,idxDesc)+1){miss.push(line);continue}
+      const at=i=>(i>=0&&i<c.length?c[i]:'')
+      date=dateOf(at(idxDate))
+      merchant=at(idxDesc)
+      if(!date){if(PDF_NOISE_RE.test(line))continue;miss.push(line);continue}
+      category=at(idxCat);reference=at(idxRef);account=at(idxAcct);type=at(idxType)
+      time=extractTime(at(idxTime)||at(idxDate))
+      const rawBal=at(idxBal)
+      if(rawBal){
+        const b=parseAmountCell(rawBal)
+        if(!b.empty&&Number.isFinite(b.value))balance=b.dir==='dr'?-Math.abs(b.value):Math.abs(b.value)
+      }
+      const debitRaw=at(idxDebit),creditRaw=at(idxCredit)
+      if(idxDebit>=0||idxCredit>=0){
+        const d=parseAmountCell(debitRaw),b=parseAmountCell(creditRaw)
+        if(!Number.isFinite(d.value)||!Number.isFinite(b.value)||(!d.empty&&!b.empty)||(d.empty&&b.empty)){miss.push(line);continue}
+        amount=Math.abs(!d.empty?d.value:b.value)
+        dir=!d.empty?'dr':'cr'
+      }else{
+        const val=parseAmountCell(at(idxAmt))
+        if(val.empty||!Number.isFinite(val.value)){miss.push(line);continue}
+        amount=Math.abs(val.value)
+        const dirCell=at(idxDir)
+        dir=normDirection(dirCell)||val.dir||(val.value<0?'dr':'cr')
+      }
+    }
+    let direction=normDirection(dir)
+    if(flipSigns)direction=flipDirection(direction)
+    if(!date||!merchant||!amount||!direction){miss.push(line);continue}
+    const inferred=category?null:predict(merchant)
+    rows.push({
+      date,
+      merchant:merchant.slice(0,180),
+      amount:Math.round(Math.abs(amount)*100)/100,
+      direction,
+      category:category||inferred.label,
+      categoryHint:inferred?.name?{label:inferred.label,example:inferred.name,similarity:Math.round(inferred.score*100)}:null,
+      reference,
+      time,
+      account,
+      type,
+      channel:pdf?'PDF':'Statement',
+      ...(balance!==undefined?{balance}:{})
+    })
+  }
+  const balanceCheck=checkRunningBalances(rows)
+  return {rows,miss,headers:rawHeaders,detectedFormat,balanceCheck}
+}
+
+export async function pdfLines(bytes,pass){
+  const pdf=await import('./pdf.min.mjs')
+  pdf.GlobalWorkerOptions.workerSrc=new URL('./pdf.worker.min.mjs',import.meta.url).href
+  const job=pdf.getDocument({data:bytes,isEvalSupported:false,stopAtErrors:true})
+  let rejectCancel;const cancelled=new Promise((_,reject)=>{rejectCancel=reject})
+  job.onPassword=async(update,reason)=>{const pw=await pass(reason);if(pw)update(pw);else {rejectCancel(Error('Unlock cancelled.'));job.destroy()}}
+  const doc=await Promise.race([job.promise,cancelled]),lines=[]
+  try{
+    if(doc.numPages>100)throw Error('Limit each PDF to 100 pages.')
+    for(let i=1;i<=doc.numPages;i++){
+      const page=await doc.getPage(i),groups=[]
+      for(const item of (await page.getTextContent()).items){
+        if(!item.str?.trim())continue
+        let [x,y]=item.transform.slice(4)
+        let g=groups.find(g=>Math.abs(g.y-y)<2.5)
+        if(!g){g={y,items:[]};groups.push(g)}
+        g.items.push({x,str:item.str.trim()})
+      }
+      for(const g of groups.sort((a,b)=>b.y-a.y))lines.push(g.items.sort((a,b)=>a.x-b.x).map(i=>i.str).join(' '))
+    }
+    return lines
+  }finally{await doc.destroy()}
 }
