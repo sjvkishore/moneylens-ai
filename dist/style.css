@@ -130,9 +130,9 @@ dialog summary:before{content:'＋ ';color:var(--accent)}
 .family select,.family input,.entry select{max-width:100%;min-width:0}
 .family .entry input{width:100%}
 .family .editplan>summary{justify-content:flex-start;color:var(--accent)}
-.focus{border:1px solid var(--line);border-radius:12px;display:grid;grid-template-columns:repeat(2,1fr);padding:12px;gap:6px;min-width:0}
-.focus label{display:flex;align-items:center;font-weight:500;font-size:13px}
-.focus input{flex-shrink:0}
+.focus{border:1px solid var(--line);border-radius:12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:12px 14px;gap:10px 16px;min-width:0;align-items:start}
+.entry .focus label,.focus label{display:flex;align-items:center;justify-content:flex-start;gap:10px;font-weight:500;font-size:13px;line-height:1.35;margin:0;min-width:0;text-align:left;cursor:pointer}
+.focus input[type=checkbox],dialog input[type=checkbox],.obRemember input[type=checkbox]{width:18px;height:18px;min-width:18px;min-height:18px;flex:0 0 18px;padding:0;margin:0;accent-color:var(--accent);cursor:pointer}
 .personalbar select{max-width:100%}
 @media(max-width:760px){.housegrid{grid-template-columns:1fr}.housegrid>div{padding:14px}.family .bar{flex-wrap:wrap}.focus{grid-template-columns:1fr}}
 .corpusTrend{margin:12px 0;font-size:13px;font-weight:600}
@@ -381,7 +381,8 @@ button.budgetRow{border:0;border-radius:0;border-bottom:1px solid var(--line)}
 .paneDivider{border:0;border-top:1px solid var(--line);margin:16px 0}
 .obIdentity{display:flex;align-items:center;gap:12px;padding:12px;border-radius:14px;background:var(--wash);margin:12px 0}
 .obBadge{display:inline-grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--accent);color:var(--bg);font-weight:800;font-size:16px;flex-shrink:0}
-.obRemember span{display:flex;align-items:flex-start;gap:8px;font-size:13px;font-weight:500}
+.obRemember span{display:flex;align-items:flex-start;gap:10px;font-size:13px;font-weight:500;line-height:1.4}
+.obRemember input[type=checkbox]{margin-top:2px}
 .obActions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:6px}
 .welcomeBanner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin:10px 0 0;border-radius:12px;background:var(--wash);border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);font-size:13px;flex-wrap:wrap}
 .guestBadge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:color-mix(in srgb,#d6a153 18%,var(--card));border:1px solid color-mix(in srgb,#d6a153 50%,transparent);color:var(--ink);font-size:11px;font-weight:750;letter-spacing:.04em}

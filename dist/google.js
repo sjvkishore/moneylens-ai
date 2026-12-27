@@ -167,7 +167,7 @@ export async function connect(mail = false, { expectedSub = '', loginHint = '' }
     const fail = err => {
       const code = err?.type || ''
       if (code === 'popup_closed' || code === 'access_denied') {
-        reject(new Error(mail ? 'Gmail read-only permission was cancelled or denied. Your account sign-in is unaffected.' : 'Google sign-in was cancelled or denied.'))
+        reject(new Error(mail ? 'Gmail read-only permission was cancelled or denied. If you saw Error 403 (access_denied / unverified app), add your Gmail address under Google Cloud Console → Google Auth Platform → Audience → Test users. Your account sign-in is unaffected.' : 'Google sign-in was cancelled or denied. If you saw Error 403 (access_denied), add your Gmail address under Audience → Test users.'))
       } else {
         reject(new Error('Google access was cancelled or unavailable. Check the registered site and test account.'))
       }
