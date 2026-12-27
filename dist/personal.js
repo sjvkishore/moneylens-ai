@@ -33,10 +33,12 @@ function store(){
 
 export function resetPersonalState(){
  disconnectGmail()
+ authMode='gate';currentUser=null
  serial++;getMail=null;firstPage=null;imports=[];active=false;selected='all'
  profile=defaultProfile();remember=false
  const ws=$('workspace');if(ws?.open)ws.close()
  const ob=$('onboarding');if(ob?.open)ob.close()
+ const pw=$('passwordBox');if(pw?.open){pw.returnValue='';$('pw').value='';pw.close()}
 }
 
 export function setAuthContext(mode,user=null){
@@ -135,8 +137,9 @@ export function setup(render,activate,hooks={}){
  initGoogle()
  const modal=$('workspace'),content=$('inner')
  const open=tab=>{
+   if(authMode==='gate')return
    if(!modal.open)modal.showModal()
-   getMail=null;firstPage=null
+   serial++;getMail=null;firstPage=null
    modal.querySelectorAll('[data-pane]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.pane===tab))
    if(tab==='profile'){
     const isAuth=authMode==='authenticated'&&currentUser
@@ -196,6 +199,10 @@ export function setup(render,activate,hooks={}){
     }
     $('toData').onclick=()=>open('import')
    }else if(tab==='google'){
+    if(authMode!=='authenticated'||!currentUser){
+     content.innerHTML='<h2>Google &amp; Gmail</h2><p>Sign in to connect Gmail. Guest mode uses synthetic data only.</p><button class="primary" id="guestLogin">Sign in with Google</button>'
+     $('guestLogin').onclick=()=>{modal.close();hooks.onOpenLogin?.()};return
+    }
     const isAuth=authMode==='authenticated'&&currentUser
     const gm=gmailStatus()
     content.innerHTML=`<h2>Google &amp; Gmail</h2>
@@ -205,7 +212,7 @@ export function setup(render,activate,hooks={}){
      </div>
      <hr class="paneDivider">
      <h3>Optional Gmail read-only PDF import</h3>
-     <p>Gmail access (<code>gmail.readonly</code>) is <b>optional and separate</b> from Google sign-in. Tokens stay in memory only and are revoked when you disconnect, switch accounts, log out, or close this tab.</p>
+     <p>Gmail access (<code>gmail.readonly</code>) is <b>optional and separate</b> from Google sign-in. Tokens stay in memory only and are revoked when you disconnect, switch accounts, log out, ; closing the tab clears local references.</p>
      ${clientId?`<small>Test client loaded · ${safe(clientId.slice(0,10))}…</small> ${isAuth?'':'<button id="disconnect">Clear test setup</button>'}
      <p role="status"><b>Gmail status:</b> ${gm.connected?'Connected (read-only, in-memory) · '+safe(gm.email||'active'):'Not connected'}</p>
      ${gm.connected?'<button type="button" id="disconnectMail">Disconnect Gmail</button>':''}
@@ -249,27 +256,30 @@ export function setup(render,activate,hooks={}){
      }catch(e){error(e)}
     }
     $('mail').onclick=async()=>{
+     const requestUser=currentUser,button=$('mail')
+     if(authMode!=='authenticated'||!requestUser)return
      if(hooks.isExpired?.()){modal.close();hooks.onExpired?.();return}
      try{
       const get=await connect(true,{expectedSub:currentUser?.sub||'',loginHint:currentUser?.email||''})
-      if(!$('mail'))return
+      if(!button.isConnected||currentUser!==requestUser||authMode!=='authenticated'){disconnectGmail();return}
       getMail=get;firstPage={months:$('months').value,query:$('query').value};await list()
      }catch(e){error(e)}
     }
    }else{
     content.innerHTML=`<h2>Import statements</h2><p>Files are read in this tab. Refreshing or clearing the session removes imported transactions and corrections.</p>
     <div class="entry"><label>Account nickname<input id="bankName" placeholder="Salary account" maxlength="42"></label><label>Account type<select id="bankKind"><option>Savings</option><option>Credit card</option></select></label></div>
-    <label class="drop">Choose a CSV or text PDF<input id="file" type="file" accept=".csv,.pdf"></label>
+    ${authMode==='authenticated'?'<label class="drop">Choose a CSV or text PDF<input id="file" type="file" accept=".csv,.pdf"></label>':'<p>Guest mode uses the built-in synthetic statement only. Sign in to upload personal files.</p><button id="guestImportLogin" type="button">Sign in to upload</button>'}
     <div class="actions"><button id="example">Try sample statement</button><a href="./sample.csv" download>CSV template</a></div>
     <details><summary>Supported formats</summary><p>INR only. CSV with Date, Description, Debit and Credit, or a signed Amount (negative for payments, positive for receipts). Optional Direction, Category, Reference, Account, Account Type and Time. CSV account fields override the labels above.</p>
     <p>PDF example — 12/12/2026 Metro 180.00 DR. One transaction per line with DR/CR or signed amounts. Scans and complex tables may require a CSV export. Check all totals against the original.</p></details>
     <div id="preview" role="status"></div>`
     $('example').onclick=async()=>{try{await read(await (await fetch('./sample.csv')).text(),false,'Sample CSV')}catch{if($('preview'))$('preview').textContent='Sample unavailable.'}}
-    $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>10485760){$('preview').textContent='Please select a file below 10 MB.';return}const pdf=/\.pdf$/i.test(f.name);try{await read(pdf?new Uint8Array(await f.arrayBuffer()):await f.text(),pdf,pdf?'PDF':'CSV')}catch{if($('preview'))$('preview').textContent='File could not be opened.'}}
+    if($('guestImportLogin'))$('guestImportLogin').onclick=()=>{modal.close();hooks.onOpenLogin?.()}
+    if($('file'))$('file').onchange=async e=>{const user=currentUser;if(authMode!=='authenticated'||!user)return;const f=e.target.files[0];if(!f)return;if(f.size>10485760){$('preview').textContent='Please select a file below 10 MB.';return}const pdf=/\.pdf$/i.test(f.name);try{const data=pdf?new Uint8Array(await f.arrayBuffer()):await f.text();if(currentUser!==user||authMode!=='authenticated'||!e.target.isConnected)return;await read(data,pdf,pdf?'PDF':'CSV')}catch{if($('preview'))$('preview').textContent='File could not be opened.'}}
    }
  }
  async function read(data,pdf,source){
-  const box=$('preview');if(!box)return
+  const box=$('preview');if(!box||authMode==='gate'||(authMode==='guest'&&source!=='Sample CSV'))return
   const id=++serial;box.onchange=null;box.textContent='Reading statement…'
   try{
    const result=parseLines(pdf?await pdfLines(data,askPassword):data.split(/\r?\n/),pdf)
@@ -285,6 +295,7 @@ export function setup(render,activate,hooks={}){
    box.onchange=()=>{const a=chosen();$('sums').textContent=a.length+' selected · '+['debit','credit'].map(d=>d+' '+money(a.reduce((n,r)=>n+(r.direction===d?r.amount:0),0))).join(' · ');$('accept').disabled=!a.length}
    box.onchange()
    $('accept').onclick=()=>{
+    if(id!==serial||!box.isConnected||authMode==='gate'||(authMode==='guest'&&source!=='Sample CSV'))return
     const list=chosen()
     if(imports.length+list.length>5000)return alert('Limit this session to 5,000 rows.')
     if(imports.length&&imports.some(t=>(t.source==='Sample CSV')!==(source==='Sample CSV')))return alert('Clear the current session before switching between sample and personal statements.')
