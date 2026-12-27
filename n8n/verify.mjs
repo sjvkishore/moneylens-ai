@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+const read = name => readFile(new URL(name, import.meta.url));
+const normal = JSON.parse(await read('normalizer.json'));
+const malformed = JSON.parse(await read('malformed-test.json'));
+const reference = await read('moneylens_import.csv');
+const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
+const trigger = "When clicking 'Execute workflow'";
+async function execute(w, name, items = []) {
+  const node = w.nodes.find(n => n.name === name);
+  assert(node && !node.disabled, name);
+  assert.equal(node.type, 'n8n-nodes-base.code');
+  const context = {helpers: {prepareBinaryData: async (buf, fileName, mimeType) => ({data: buf.toString('base64'),fileName,mimeType})}};
+  return new AsyncFunction('$input', 'Buffer', node.parameters.jsCode).call(context, {all: () => items}, Buffer);
+}
+async function fixture(w) {
+  assert.equal(w.active,false);
+  assert.equal(w.settings.availableInMCP,false);
+  assert(w.nodes.every(n => !n.credentials && ['n8n-nodes-base.code','n8n-nodes-base.if','n8n-nodes-base.manualTrigger'].includes(n.type)));
+  const name = w.connections[trigger].main[0][0].node;
+  assert.equal(w.connections[name].main[0][0].node, 'Normalize & Validate Rows');
+  const condition=w.nodes.find(n=>n.name==='Route Valid vs Malformed').parameters.conditions.conditions[0];
+  assert.equal(condition.leftValue,'={{ $json._valid }}');
+  assert.equal(condition.operator.operation,'true');
+  const rows = await execute(w, name);
+  const normalized = await execute(w,'Normalize & Validate Rows',rows);
+  const valid = normalized.filter(i=>i.json._valid===true);
+  const invalid = normalized.filter(i=>i.json._valid===false);
+  const [{json:summary}] = await execute(w,'Valid Summary',valid);
+  const stripped = await execute(w,'Strip Metadata for CSV',valid);
+  const [output] = await execute(w,'Build CSV File (No BOM)',stripped);
+  const bytes = Buffer.from(output.binary.data.data,'base64');
+  const rejected = invalid.length ? await execute(w,'Collect Rejected Rows',invalid) : [];
+  return {valid,invalid,summary,bytes,rejected};
+}
+const a = await fixture(normal);
+assert.deepEqual(a.summary,{validCount:11,duplicateCandidateCount:2,decemberDebitTotal:7380});
+assert.equal(a.invalid.length,0);
+assert.equal(a.valid.filter(i=>i.json.Reference==='D4').length,2);
+assert.equal(a.bytes.length,598);
+assert(!a.bytes.subarray(0,3).equals(Buffer.from([0xef,0xbb,0xbf])));
+assert(a.bytes.equals(reference),'CSV differs from submitted fixture');
+const b = await fixture(malformed);
+assert.deepEqual(b.summary,{validCount:1,duplicateCandidateCount:0,decemberDebitTotal:1200});
+assert.deepEqual(b.rejected.map(i=>i.json.reference),['T1','T2','T3','T4','T5','T6','T7']);
+assert(b.rejected.every(i=>i.json.rejectedCount===7 && i.json.errors.length>0));
+const good=b.valid[0].json;
+assert.deepEqual([good.Reference,good.Date,good.Description,good.Debit,good['Account Type']],['T8','15/12/2026','Metro Topup','1200','Savings']);
+console.log('PASS acceptance:',a.summary,'rejected:',a.invalid.length,'bytes:',a.bytes.length);
+console.log('PASS malformed:',b.summary,'rejected:',b.invalid.length);
+console.log('PASS byte-for-byte SHA-256:',createHash('sha256').update(a.bytes).digest('hex'));
+console.log('Scope: Node.js execution of exported Code nodes; IF split and n8n binary helper simulated. Not a live n8n runtime test.');

@@ -1,0 +1,222 @@
+{
+  "name": "MoneyLens AI - Malformed Fixture Test",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "66f2759e-0235-4b36-b45f-007eed2181c5",
+      "name": "When clicking 'Execute workflow'",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = [\n  { Date: \"01/11/2026\", Description: \"Payroll\", Debit: \"\", Credit: \"80000\", Category: \"Salary\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"N1\" },\n  { Date: \"06/11/2026\", Description: \"Namma Metro\", Debit: \"180\", Credit: \"\", Category: \"\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"N2\" },\n  { Date: \"15/11/2026\", Description: \"Groceries\", Debit: \"3250\", Credit: \"\", Category: \"Food\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"N3\" },\n  { Date: \"01/12/2026\", Description: \"Payroll\", Debit: \"\", Credit: \"80000\", Category: \"Salary\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"D1\" },\n  { Date: \"02/12/2026\", Description: \"POS MYNTRA\", Debit: \"2600\", Credit: \"\", Category: \"\", Account: \"Card\", \"Account Type\": \"Credit card\", Reference: \"D2\" },\n  { Date: \"05/12/2026\", Description: \"POS MYNTRA\", Debit: \"\", Credit: \"600\", Category: \"\", Account: \"Card\", \"Account Type\": \"Credit card\", Reference: \"D3\" },\n  { Date: \"09/12/2026\", Description: \"Namma Metro\", Debit: \"180\", Credit: \"\", Category: \"\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"D4\" },\n  { Date: \"09/12/2026\", Description: \"Namma Metro\", Debit: \"180\", Credit: \"\", Category: \"\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"D4\" },\n  { Date: \"10/12/2026\", Description: \"Card bill\", Debit: \"2000\", Credit: \"\", Category: \"Bills\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"D5\" },\n  { Date: \"10/12/2026\", Description: \"Payment received\", Debit: \"\", Credit: \"2000\", Category: \"Bills\", Account: \"Card\", \"Account Type\": \"Credit card\", Reference: \"D6\" },\n  { Date: \"12/12/2026\", Description: \"Blinkit\", Debit: \"2420\", Credit: \"\", Category: \"\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"D7\" }\n];\nreturn rows.map((json, idx) => ({ json: { ...json, _sourceRow: idx + 1 } }));"
+      },
+      "id": "c6868878-4658-4926-954d-5e66ebadcc3d",
+      "name": "Synthetic Acceptance Fixture",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconst ACCOUNT_TYPE_MAP = {\n  \"savings\": \"Savings\",\n  \"saving\": \"Savings\",\n  \"credit card\": \"Credit card\",\n  \"credit_card\": \"Credit card\",\n  \"creditcard\": \"Credit card\"\n};\n\nfunction cleanText(val) {\n  if (val === null || val === undefined) return \"\";\n  return String(val).replace(/\\s+/g, \" \").trim();\n}\n\nfunction normalizeDate(raw) {\n  const s = cleanText(raw);\n  let d, m, y;\n  let match = s.match(/^(\\d{1,2})[\\/\\-](\\d{1,2})[\\/\\-](\\d{4})$/);\n  if (match) {\n    d = Number(match[1]);\n    m = Number(match[2]);\n    y = Number(match[3]);\n  } else {\n    match = s.match(/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/);\n    if (match) {\n      y = Number(match[1]);\n      m = Number(match[2]);\n      d = Number(match[3]);\n    } else {\n      return { ok: false, value: \"\", error: \"Invalid date format (expected DD/MM/YYYY or YYYY-MM-DD)\" };\n    }\n  }\n  const dt = new Date(Date.UTC(y, m - 1, d));\n  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {\n    return { ok: false, value: \"\", error: \"Invalid calendar date: \" + s };\n  }\n  return {\n    ok: true,\n    value: String(d).padStart(2, \"0\") + \"/\" + String(m).padStart(2, \"0\") + \"/\" + String(y)\n  };\n}\n\nfunction parseAmount(raw, fieldName) {\n  const s = cleanText(raw);\n  if (s === \"\") return { present: false, ok: true, value: \"\" };\n  const cleaned = s.replace(/^(INR|Rs\\.?|₹)\\s*/i, \"\").replace(/,/g, \"\").trim();\n  if (!/^\\d+(\\.\\d{1,2})?$/.test(cleaned)) {\n    return { present: true, ok: false, value: \"\", error: fieldName + \" must be a positive number: \" + s };\n  }\n  const num = Number(cleaned);\n  if (!Number.isFinite(num) || num <= 0) {\n    return { present: true, ok: false, value: \"\", error: fieldName + \" must be > 0: \" + s };\n  }\n  return { present: true, ok: true, value: Number.isInteger(num) ? String(num) : String(num) };\n}\n\nconst keyCounts = {};\nconst staged = items.map((item, idx) => {\n  const raw = item.json || {};\n  const errors = [];\n\n  const dateRes = normalizeDate(raw.Date ?? raw.date ?? \"\");\n  if (!dateRes.ok) errors.push(dateRes.error);\n\n  const description = cleanText(raw.Description ?? raw.description ?? \"\");\n  if (!description) errors.push(\"Description is required\");\n\n  const debitRes = parseAmount(raw.Debit ?? raw.debit ?? \"\", \"Debit\");\n  const creditRes = parseAmount(raw.Credit ?? raw.credit ?? \"\", \"Credit\");\n  if (!debitRes.ok) errors.push(debitRes.error);\n  if (!creditRes.ok) errors.push(creditRes.error);\n\n  if (debitRes.present && creditRes.present) {\n    errors.push(\"Both Debit and Credit are populated; exactly one is allowed\");\n  } else if (!debitRes.present && !creditRes.present) {\n    errors.push(\"Neither Debit nor Credit is populated; exactly one is required\");\n  }\n\n  const category = cleanText(raw.Category ?? raw.category ?? \"\");\n  const account = cleanText(raw.Account ?? raw.account ?? \"\");\n  if (!account) errors.push(\"Account is required\");\n\n  const rawAcctType = cleanText(raw[\"Account Type\"] ?? raw.accountType ?? raw.account_type ?? \"\").toLowerCase();\n  const accountType = ACCOUNT_TYPE_MAP[rawAcctType] || \"\";\n  if (!accountType) {\n    errors.push(\"Account Type must be 'Savings' or 'Credit card': \" + cleanText(raw[\"Account Type\"] ?? raw.accountType ?? \"\"));\n  }\n\n  const reference = cleanText(raw.Reference ?? raw.reference ?? \"\");\n\n  const row = {\n    Date: dateRes.value,\n    Description: description,\n    Debit: debitRes.present && debitRes.ok ? debitRes.value : \"\",\n    Credit: creditRes.present && creditRes.ok ? creditRes.value : \"\",\n    Category: category,\n    Account: account,\n    \"Account Type\": accountType,\n    Reference: reference\n  };\n\n  const valid = errors.length === 0;\n  const dupKey = valid\n    ? [row.Date, row.Description.toLowerCase(), row.Debit, row.Credit, row.Account.toLowerCase(), row[\"Account Type\"], row.Reference].join(\"|\")\n    : \"\";\n\n  if (valid) keyCounts[dupKey] = (keyCounts[dupKey] || 0) + 1;\n\n  return {\n    row,\n    valid,\n    errors,\n    dupKey,\n    sourceRow: raw._sourceRow ?? idx + 1,\n    raw\n  };\n});\n\nreturn staged.map((entry) => {\n  const isDuplicateCandidate = entry.valid && keyCounts[entry.dupKey] > 1;\n  return {\n    json: {\n      ...entry.row,\n      _valid: entry.valid,\n      _sourceRow: entry.sourceRow,\n      _isDuplicateCandidate: isDuplicateCandidate,\n      _duplicateCount: entry.valid ? keyCounts[entry.dupKey] : 0,\n      _errors: entry.errors,\n      _raw: entry.valid ? undefined : entry.raw\n    }\n  };\n});"
+      },
+      "id": "5222c963-a17a-41d5-913d-984d4e367653",
+      "name": "Normalize & Validate Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-valid-row",
+              "leftValue": "={{ $json._valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8d2e7bfb-1c05-454f-aabc-de7bac0d5a43",
+      "name": "Route Valid vs Malformed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        672,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const headers = [\"Date\", \"Description\", \"Debit\", \"Credit\", \"Category\", \"Account\", \"Account Type\", \"Reference\"];\nreturn $input.all().map((item) => {\n  const out = {};\n  for (const h of headers) {\n    out[h] = item.json[h] ?? \"\";\n  }\n  return { json: out };\n});"
+      },
+      "id": "85b205d2-b868-44ba-a1e7-9487b8406a30",
+      "name": "Strip Metadata for CSV",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const headers = [\"Date\", \"Description\", \"Debit\", \"Credit\", \"Category\", \"Account\", \"Account Type\", \"Reference\"];\nfunction esc(v) {\n  const s = v === null || v === undefined ? \"\" : String(v);\n  return /[\",\\r\\n]/.test(s) ? '\"' + s.replace(/\"/g, '\"\"') + '\"' : s;\n}\nconst lines = [headers.map(esc).join(\",\")];\nfor (const item of $input.all()) {\n  lines.push(headers.map((h) => esc(item.json[h])).join(\",\"));\n}\nconst csv = lines.join(\"\\n\");\nconst buf = Buffer.from(csv, \"utf8\");\nconst data = await this.helpers.prepareBinaryData(buf, \"moneylens_import.csv\", \"text/csv\");\nreturn [{ json: { fileName: \"moneylens_import.csv\", mimeType: \"text/csv\", rowCount: lines.length - 1, byteLength: buf.length }, binary: { data } }];"
+      },
+      "id": "e4d62879-4c80-4187-81ab-581f4a892ce8",
+      "name": "Build CSV File (No BOM)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map((i) => i.json);\nconst valid = items.filter((j) => j._valid === true);\nconst dec = valid.filter((j) => /^\\d{2}\\/12\\/2026$/.test(j.Date || \"\"));\nconst decemberDebitTotal = Math.round(dec.reduce((s, j) => s + (j.Debit === \"\" ? 0 : Number(j.Debit)), 0) * 100) / 100;\nreturn [{ json: {\n  validCount: valid.length,\n  duplicateCandidateCount: valid.filter((j) => j._isDuplicateCandidate === true).length,\n  decemberDebitTotal\n} }];"
+      },
+      "id": "124100ba-033d-4545-8291-b6945ace4b01",
+      "name": "Valid Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json).filter((j) => j._errors !== undefined || j._sourceRow !== undefined);\nconst rejectedCount = rows.length;\nif (rejectedCount === 0) {\n  return [{ json: { rejectedCount: 0, sourceRow: null, reference: \"\", errors: [], raw: null } }];\n}\nreturn rows.map((j) => ({\n  json: {\n    rejectedCount,\n    sourceRow: j._sourceRow,\n    reference: j.Reference || \"\",\n    errors: j._errors || [],\n    raw: j._raw || j\n  }\n}));"
+      },
+      "id": "2c4125c8-672c-474d-a3d4-6c7a7a6de767",
+      "name": "Collect Rejected Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        192
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = [\n  { Date: \"32/13/2026\", Description: \"Bad Date Merchant\", Debit: \"100\", Credit: \"\", Category: \"\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"T1\" },\n  { Date: \"2026-12-14\", Description: \"Both Amounts\", Debit: \"100\", Credit: \"50\", Category: \"\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"T2\" },\n  { Date: \"14/12/2026\", Description: \"No Amount\", Debit: \"\", Credit: \"\", Category: \"\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"T3\" },\n  { Date: \"14/12/2026\", Description: \"Negative Debit\", Debit: \"-500\", Credit: \"\", Category: \"\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"T4\" },\n  { Date: \"14/12/2026\", Description: \"Zero Credit\", Debit: \"\", Credit: \"0\", Category: \"\", Account: \"Card\", \"Account Type\": \"Credit card\", Reference: \"T5\" },\n  { Date: \"14/12/2026\", Description: \"Bad Account Type\", Debit: \"250\", Credit: \"\", Category: \"\", Account: \"Bank\", \"Account Type\": \"Current\", Reference: \"T6\" },\n  { Date: \"14/12/2026\", Description: \"   \", Debit: \"250\", Credit: \"\", Category: \"\", Account: \"Bank\", \"Account Type\": \"Savings\", Reference: \"T7\" },\n  { Date: \"2026-12-15\", Description: \"  Metro   Topup  \", Debit: \"INR 1,200.00\", Credit: \"\", Category: \"\", Account: \"Bank\", \"Account Type\": \"savings\", Reference: \"T8\" }\n];\nreturn rows.map((json, idx) => ({ json: { ...json, _sourceRow: idx + 1 } }));"
+      },
+      "id": "3d894a79-7097-45a5-bedc-c364081579bb",
+      "name": "Malformed Row Test Fixture (Optional)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        192
+      ],
+      "disabled": false
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking 'Execute workflow'": {
+      "main": [
+        [
+          {
+            "node": "Malformed Row Test Fixture (Optional)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize & Validate Rows": {
+      "main": [
+        [
+          {
+            "node": "Route Valid vs Malformed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Valid vs Malformed": {
+      "main": [
+        [
+          {
+            "node": "Strip Metadata for CSV",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Valid Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Collect Rejected Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Strip Metadata for CSV": {
+      "main": [
+        [
+          {
+            "node": "Build CSV File (No BOM)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Malformed Row Test Fixture (Optional)": {
+      "main": [
+        [
+          {
+            "node": "Normalize & Validate Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "tags": []
+}
