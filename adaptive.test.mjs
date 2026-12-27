@@ -66,7 +66,36 @@ const html = renderAdaptiveCard({
   impact: analyzeCashflowImpact({ incomeCtx: cardCtx, actualSpending: 450000, goals: [{ name: '<img src=x>', kind: 'Build savings', target: 1000000, done: 0, due: '2027-12' }], month: '2026-12' })
 })
 assert.match(html, /ESTIMATE · INCOME MISSING/)
-assert.match(html, /Apply scaled budget/)
+assert.doesNotMatch(html, /Apply scaled budget/)
+assert.match(html, /Illustration only/)
 assert.doesNotMatch(html, /<img src=x>/)
 
 console.log('PASS adaptive: ₹4.5L->₹7–10L estimate, recorded income preservation, dynamic scaling, deficit/delay impact, XSS escaping')
+
+
+const paidDebt=analyzeCashflowImpact({incomeCtx:realCtx,actualSpending:45000,goals:[{kind:'Reduce debt',name:'Completed loan',target:100000,done:0,due:'2027-12'}]})
+assert.equal(paidDebt.goalImpacts[0].remaining,0)
+assert.equal(paidDebt.goalImpacts[0].status,'done')
+const budget=suggestScaledLimits({labels:['A','B'],used:[40000,35000],incomeMid:100000,spending:75000})
+assert.equal(budget.total,75000)
+assert.equal(budget.total,budget.targetSpend)
+console.log('PASS V24 debt zero, precise budget total, hypothetical-income safeguards')
+
+import {loanScenario,loanTimeline,changePlan,resetJourney} from './dist/journey.js'
+
+const home=loanScenario('home',25,100)
+assert.equal(home.months,300)
+assert.equal(home.originalDue,'Jan 2051')
+assert.equal(home.projected,home.months)
+assert.equal(home.milestones.length,4)
+assert.equal(loanScenario('home',5).term,20)
+assert.equal(loanScenario('home',60).term,30)
+assert.equal(loanScenario('other',25).term,10)
+assert.equal(loanScenario('other',0.5).term,1)
+assert.match(loanScenario('other',10,80).projectedDue,/Beyond 10-year model/)
+assert.match(loanScenario('home',30,80).projectedDue,/Beyond 30-year model/)
+assert.match(loanTimeline(String),/20–30 years/)
+changePlan('loanScenarioType','other')
+assert.match(loanTimeline(String),/Other loan/)
+resetJourney()
+console.log('PASS V24 home loan 20–30 years and other loan 1–10 years, milestones, pace')
