@@ -1,5 +1,5 @@
 import {roles,objectives} from './household.js'
-import {parseLines,pdfLines} from './statements.js'
+import {parseLines,pdfLines,statementCheckStatus} from './statements.js'
 import {clientId,initGoogle,connect,findMail,configure,clearGoogle,gmailStatus,disconnectGmail} from './google.js'
 import {changePlan} from './journey.js'
 import {loadAccountJson,saveAccountJson,removeAccountJson,loadGuestProfile,saveGuestProfile,escHtml as safe} from './auth.js'
@@ -423,7 +423,9 @@ export function setup(render,activate,hooks={}){
    const ruled=rawRows.map(t=>{const r=lookupMerchantRule(t.merchant);return importAccount({...t,...(autoBank?{bank:autoBank}:{}),...(r?{category:r,savedRule:true}:{})},t.account?'':resolvedName,t.type?'':resolvedType)})
    const {rows,duplicateCount}=markAlreadyImported(ruled,imports)
    const balHtml=balanceCheck?(balanceCheck.mismatches===0?`<span class="balOk">Balance check: ${balanceCheck.matched}/${balanceCheck.checked} rows match</span>`:`<span class="balWarn">Balance check: ${balanceCheck.mismatches} of ${balanceCheck.checked} rows differ — verify order &amp; signs</span>`):''
-   const stmtCheckHtml=statementCheck?((statementCheck.debitMatch===false||statementCheck.creditMatch===false)?`<span class="balWarn">Statement check: ${safe(statementCheck.warnings.join(' '))}</span>`:`<span class="balOk">Statement check passed${statementCheck.reportedDebits!==null?' · Debits '+money(statementCheck.parsedDebits):''}${statementCheck.reportedCredits!==null?' · Credits '+money(statementCheck.parsedCredits):''}${statementCheck.totalDue!==null?' · Due '+money(statementCheck.totalDue):''}</span>`):''
+   const checkStatus=statementCheckStatus(statementCheck)
+   const stmtCheckHtml=statementCheck?`<span class="${checkStatus==='passed'?'balOk':'balWarn'}">${checkStatus==='passed'?'Statement totals match':checkStatus==='partial'?'Partial statement check: only one total verified':checkStatus==='mismatch'?'Statement check: '+safe(statementCheck.warnings.join(' ')):'Transaction totals not verified'}${statementCheck.totalDue!==null?' · Reported due '+money(statementCheck.totalDue):''}</span>`:''
+
    const colOpts=(sel='')=>'<option value="auto">Auto-detect</option><option value="-1" '+(String(sel)==='-1'?'selected':'')+'>None</option>'+headers.map((h,i)=>`<option value="${i}" ${String(i)===String(sel)?'selected':''}>${safe(h)}</option>`).join('')
    const curMap=options.mapping||{}
    const mapperHtml=!pdf&&headers.length?`<details class="mapBox" ${rows.length?'':'open'}><summary>Adjust CSV columns (optional)</summary><div class="mapGrid">
@@ -458,6 +460,7 @@ export function setup(render,activate,hooks={}){
    $('accept').onclick=()=>{
     if(id!==serial||!box.isConnected||authMode==='gate'||(authMode==='guest'&&source!=='Sample CSV'))return
     const list=chosen()
+    if(list.some(t=>t.alreadyImported)&&!confirm('Include selected previously imported transactions? Confirm only if these are genuinely separate transactions.'))return
     if(imports.length+list.length>5000)return alert('Limit this session to 5,000 rows.')
     if(imports.length&&imports.some(t=>(t.source==='Sample CSV')!==(source==='Sample CSV')))return alert('Clear the current session before switching between sample and personal statements.')
     const bankLabel=(detectedFormat&&detectedFormat!=='Generic CSV'&&detectedFormat!=='Bank/card PDF')?detectedFormat:($('bankName')?.value.trim()||list[0]?.account||'Main account')
@@ -469,7 +472,7 @@ export function setup(render,activate,hooks={}){
      bank:bankLabel,
      account:acctLabel,
      accountType:acctKind,
-     rows:list.map(t=>({...t,source})),
+     rows:list.map(t=>({...t,source,allowDuplicate:t.alreadyImported===true})),
      unmatchedCount:miss.length
     })
     imports=ledgerState.transactions
@@ -528,11 +531,12 @@ export function setup(render,activate,hooks={}){
      const res=parseLines(pf.rawLines,pf.pdf,{flipSigns:!!cfg.flip})
      if(res.detectedFormat)formats.add(res.detectedFormat)
      if(res.balanceCheck?.mismatches)hasMismatch=true
+     if(res.statementCheck){const state=statementCheckStatus(res.statementCheck);if(state!=='passed')hasMismatch=true;balSummary.push(pf.name+': '+(state==='passed'?'statement totals match':state==='mismatch'?'statement totals differ':state==='partial'?'partial statement check':'transaction totals not verified'))}
      if(res.balanceCheck)balSummary.push(`${pf.name}: ${res.balanceCheck.mismatches===0?`${res.balanceCheck.matched}/${res.balanceCheck.checked} match`:`${res.balanceCheck.mismatches} differ`}`)
      for(const r of res.rows){
       const savedCat=lookupMerchantRule(r.merchant)
       const typed=importAccount({...r,...(savedCat?{category:savedCat,savedRule:true}:{})},cfg.account||'',cfg.type||r.type||(/credit card/i.test(res.detectedFormat)?'Credit card':''),pf.name.slice(0,100))
-      rawBatchRows.push({...typed,_source:pf.source,_file:pf.name})
+      rawBatchRows.push({...typed,_source:pf.source,_file:pf.name,_fileKey:pf.key})
      }
      for(const m of res.miss)miss.push(`${pf.name}: ${m}`)
      if(!res.rows.length)errors.push({name:pf.name,msg:'No supported transactions recognised.'});else successfulFiles++
@@ -568,23 +572,25 @@ export function setup(render,activate,hooks={}){
    $('accept').onclick=()=>{
     if(id!==serial||!box.isConnected||authMode!=='authenticated'||currentUser!==user||pendingSettings)return
     const list=chosen()
+    if(list.some(t=>t.alreadyImported)&&!confirm('Include selected previously imported transactions? Confirm only if these are genuinely separate transactions.'))return
     if(imports.length+list.length>5000)return alert('Limit this session to 5,000 rows.')
     if(imports.length&&imports.some(t=>t.source==='Sample CSV'))return alert('Clear the current session before switching between sample and personal statements.')
     const byFile=new Map()
     for(const t of list){
-     const fname=t._file||'batch-file'
-     if(!byFile.has(fname))byFile.set(fname,[])
-     byFile.get(fname).push(t)
+     const key=t._fileKey||t._file||'batch-file'
+     if(!byFile.has(key))byFile.set(key,[])
+     byFile.get(key).push(t)
     }
     let totalAdded=0,totalDup=0
     for(const e of errors){
      commitStatementImport(ledgerState,{fileName:e.name,source:/\.pdf$/i.test(e.name)?'PDF':'CSV',bank:detectBankHint(e.name)||'Unknown',account:e.name,rows:[],errors:[e.msg]})
     }
-    for(const [fname,fileRows] of byFile){
+    for(const [key,fileRows] of byFile){
+     const fname=fileRows[0]?._file||key
      const src=fileRows[0]?._source||'Statement'
      const fileMiss=miss.filter(m=>m.startsWith(fname+': ')).length
      const bankLabel=detectBankHint(fname)||fileRows[0]?.account||fname
-     const cleanRows=fileRows.map(({_source,_file,...clean})=>({...clean,source:src,bank:bankLabel}))
+     const cleanRows=fileRows.map(({_source,_file,_fileKey,...clean})=>({...clean,source:src,bank:clean.bank||bankLabel,allowDuplicate:clean.alreadyImported===true}))
      const res=commitStatementImport(ledgerState,{
       fileName:fname,
       source:src,
