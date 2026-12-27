@@ -8,6 +8,7 @@ import {finances,fields,scenario,classify,panel,buckets} from './household.js'
 import {setup,personal,preferences,switchRole,savedGoals,setAuthContext,resetPersonalState,openOnboarding} from './personal.js'
 import {journey,changePlan,resetJourney} from "./journey.js"
 import {compareSpend,comparisonText} from './comparison.js'
+import {renderRecurringCard,loadMerchantRules,saveMerchantRule,resetMerchantRules,listMerchantRules,deleteMerchantRule,buildReconciledCsv} from './insights.js'
 import {clientId as googleClientId,configure as configureGoogle,clearGoogle,renderGoogleSignInButton,signOutGoogle,disconnectGmail,gmailStatus} from './google.js'
 import {restoreAuthState,saveAuthSession,clearAuthSession,setGuestMode,isSessionExpired,remainingMinutes,renderLoginScreen,loadAccountJson,saveAccountJson,escHtml} from './auth.js'
 let compareMonths=1
@@ -82,7 +83,7 @@ function row(t,edit=false){
   return '<details><summary><span><b>'+(demo&&t.merchant==='Myntra'&&t.autoKind==='refund'?'★ ':'')+esc(t.merchant)+'</b><small>'+esc(t.date+' · '+t.time+' · '+KIND_LABEL[t.kind]+(edit&&['refund','spend'].includes(t.kind)?' · '+t.owner:''))+'</small></span><b class="'+(t.direction==='credit'?'green':'')+'">'+(t.direction==='credit'?'+':'−')+rupees(t.amount)+'</b></summary>'+
     '<p>'+esc(a?.name||t.accountId)+' · '+esc(t.source)+' · '+esc(t.category)+(t.originalCategory!==t.category?' · Original '+esc(t.originalCategory):'')+(t.reference?' · Ref '+esc(t.reference):'')+'</p>'+
     '<p>Rule suggestion · '+esc(t.reason)+'</p>'+
-    (edit?fields(t,preferences().people)+'<label>Count as <select data-edit="'+esc(t.id)+'">'+ALLOWED_KINDS[t.direction].map(k=>'<option value="'+k+'" '+(t.kind===k?'selected':'')+'>'+KIND_LABEL[k]+'</option>').join('')+'</select></label>':'')+'</details>'
+    (edit?fields(t,preferences().people)+'<div class="actions"><label>Count as <select data-edit="'+esc(t.id)+'">'+ALLOWED_KINDS[t.direction].map(k=>'<option value="'+k+'" '+(t.kind===k?'selected':'')+'>'+KIND_LABEL[k]+'</option>').join('')+'</select></label>'+(['spend','refund'].includes(t.kind)?'<button type="button" class="rememberRuleBtn" data-remember-rule="'+esc(t.id)+'">Remember category</button>':'')+'</div>':'')+'</details>'
 }
 function activity(){
   const recent=current.slice().reverse()
@@ -355,9 +356,9 @@ function render(){
  const subnav=active==='Spending'?'<div class="subnav">'+[['Spending','Overview'],['Transactions','Transactions'],['Review','Review '+pending],...(demo?[['Year','Year']]:[])].map(([v,n])=>`<button data-view="${v}" aria-pressed="${view===v}">${n}</button>`).join('')+'</div>':''
  const settings=()=>panel(funds,role,demo,month,preferences().people,preferences().focus,true)
  const family=()=>['Family','Retired'].includes(role)?(role==='Family'?'<article><h2>Combined family finances</h2><div class="roleLead">'+tilesFor(role,funds,summary.actualSpending).map(([name,value])=>'<div><span>'+esc(name)+'</span><b>'+rupees(value)+'</b></div>').join('')+'</div></article>':'<div class="homeActions"><button data-view="BudgetSettings">Set limits & starting corpus</button></div>')+circle(funds,role,month,book,preferences(),demo,combinedFamily()):'<article><h2>Family overview</h2><p>Choose Family in your financial profile to see consolidated member tracking and shared goals.</p><button id="familySwitch">Open family profile</button></article>'
- const sources=()=>'<article class="sources"><div><h2>Alert sources</h2><p>'+esc([...new Set(current.map(t=>t.source))].join(' · '))+'</p><button data-pane="import">Add statement</button></div><div><h2>Merchant classifier</h2><div class="samples"><button data-example="UPI SWIGGY BLR">Swiggy</button><button data-example="POS MYNTRA">Myntra</button></div><input id="merchant" aria-label="Merchant description" placeholder="Try UPI SWIGGY BLR"><p id="prediction" aria-live="polite"></p></div></article>'
- const ledgerView=()=>'<article>'+(drill?'<button id="clear">'+esc(drill.name)+' ×</button>':'')+txFilters()+'<div class="actions"><input id="search" aria-label="Search" placeholder="Search alerts" value="'+esc(search)+'"><select id="filter" aria-label="Type"><option value="">All types</option>'+Object.entries(KIND_LABEL).map(([k,v])=>'<option value="'+k+'" '+(k===filter?'selected':'')+'>'+v+'</option>').join('')+'</select></div><div id="ledger">'+ledger()+'</div></article>'
- const content=view==='Overview'?overview(months):view==='Spending'?allocation()+trend(prev)+(role==='Student'?highlights(role,funds,month,all):'')+lens(prev)+waterfall().replace('<article','<article id="breakdown"'):view==='Goals'?(demo&&role==='Salaried'?journey(cashReport(all,accounts,month,false),month,rupees):'')+planner(plannerInput())+(role!=='Family'&&(!demo||savedGoals().length)?personal(demo,funds.spent,month,'Goals'):''):view==='Family'?family():view==='Profile'?personal(demo,funds.spent,month,'Profile')+sources()+'<article><button id="reset">Reset edits</button>'+(undo?'<button id="undo">Undo last match</button>':'')+'</article>':view==='BudgetSettings'?'<button data-view="Spending">Back to spending</button>'+settings():view==='Year'?yearView():view==='Review'?review():ledgerView()
+ const sources=()=>{const rs=listMerchantRules();return '<article class="sources"><div><h2>Alert sources &amp; export</h2><p>'+esc([...new Set(current.map(t=>t.source))].join(' · '))+'</p><div class="actions"><button data-pane="import">Add statement</button><button type="button" id="exportCsv">Export reconciled CSV</button></div>'+(rs.length?'<div class="ruleList"><small>Saved merchant rules ('+rs.length+')</small>'+rs.map(r=>'<span class="ruleChip">'+esc(r.merchant)+' → '+esc(r.category)+' <button type="button" data-del-rule="'+esc(r.merchant)+'" aria-label="Remove rule">×</button></span>').join('')+'</div>':'')+'</div><div><h2>Merchant classifier</h2><div class="samples"><button data-example="UPI SWIGGY BLR">Swiggy</button><button data-example="POS MYNTRA">Myntra</button></div><input id="merchant" aria-label="Merchant description" placeholder="Try UPI SWIGGY BLR"><p id="prediction" aria-live="polite"></p></div></article>'}
+ const ledgerView=()=>'<article>'+(drill?'<button id="clear">'+esc(drill.name)+' ×</button>':'')+txFilters()+'<div class="actions"><input id="search" aria-label="Search" placeholder="Search alerts" value="'+esc(search)+'"><select id="filter" aria-label="Type"><option value="">All types</option>'+Object.entries(KIND_LABEL).map(([k,v])=>'<option value="'+k+'" '+(k===filter?'selected':'')+'>'+v+'</option>').join('')+'</select><button type="button" id="exportCsv">Export CSV</button></div><div id="ledger">'+ledger()+'</div></article>'
+ const content=view==='Overview'?overview(months):view==='Spending'?allocation()+trend(prev)+renderRecurringCard(all,rupees)+(role==='Student'?highlights(role,funds,month,all):'')+lens(prev)+waterfall().replace('<article','<article id="breakdown"'):view==='Goals'?(demo&&role==='Salaried'?journey(cashReport(all,accounts,month,false),month,rupees):'')+planner(plannerInput())+(role!=='Family'&&(!demo||savedGoals().length)?personal(demo,funds.spent,month,'Goals'):''):view==='Family'?family():view==='Profile'?personal(demo,funds.spent,month,'Profile')+sources()+'<article><button id="reset">Reset edits</button>'+(undo?'<button id="undo">Undo last match</button>':'')+'</article>':view==='BudgetSettings'?'<button data-view="Spending">Back to spending</button>'+settings():view==='Year'?yearView():view==='Review'?review():ledgerView()
  let headingTag=demo?'SYNTHETIC DEMO':isSample?'SYNTHETIC · SAMPLE CSV':'LOCAL STATEMENTS'
  if(authMode==='guest')headingTag='GUEST · '+headingTag+(demo?' (UNAUTHENTICATED)':'')
  const welcomeBar=welcomeMsg&&authMode==='authenticated'?`<div class="welcomeBanner" role="status"><span>${esc(welcomeMsg)}</span><button type="button" id="dismissWelcome" class="authLinkBtn">Dismiss</button></div>`:''
@@ -470,6 +471,23 @@ $('screen').onclick=async e=>{
    document.querySelector(d.cmonth?'[data-cmonth][aria-pressed=true]':'[data-cfocus][aria-pressed=true]').focus({preventScroll:true})
    return
   }
+  if(button.id==='exportCsv'){
+    const csv=buildReconciledCsv(current,accounts,KIND_LABEL)
+    const blob=new Blob([csv],{type:'text/csv;charset=utf-8'})
+    const url=URL.createObjectURL(blob)
+    const a=document.createElement('a');a.href=url;a.download=`moneylens-${month}.csv`;a.click()
+    setTimeout(()=>URL.revokeObjectURL(url),1000)
+    return
+  }
+  if(d.rememberRule){
+    const item=all.find(t=>t.id===d.rememberRule)
+    if(item&&saveMerchantRule(item.merchant,item.budgetCategory||item.category)){
+      button.textContent='Saved ✓'
+      button.disabled=true
+    }
+    return
+  }
+  if(d.delRule){deleteMerchantRule(d.delRule);render();return}
   if(button.id==='dismissWelcome'){welcomeMsg='';render();return}
   if(button.id==='familySwitch'){switchRole('Family');view='Family';render();return}
   if(button.id==='clearAllFilters'){topic=person=search=filter='';drill=null;render();return}
@@ -555,7 +573,7 @@ function resetAllState(){
  role='Salaried';plan={};assignments={};perRole={};funds=undefined;book=newBook(true)
  dimension='Category';drill=null;undo=null;budgetScope='Household';budgetSort='status';budgetOrder='default';budgetGroups=[]
  compareMonths=1;cycle=false;welcomeMsg=''
- resetPlanner();resetCorpus();resetJourney()
+ resetPlanner();resetCorpus();resetJourney();resetMerchantRules()
  $('screen').replaceChildren()
 }
 function renderAccountHeader(){
@@ -635,6 +653,7 @@ function enterAuthenticated(session,{isResume=false}={}){
  authMode='authenticated';authSession=session;authNotice='';authError=''
  const savedPrefs=loadAccountJson(session.sub,'budget-prefs')
  if(savedPrefs){budgetSort=savedPrefs.budgetSort||'status';budgetOrder=savedPrefs.budgetOrder||'default'}
+ loadMerchantRules('authenticated',session.sub)
  const ctx=setAuthContext('authenticated',session)
  role=preferences().role;rows=scenario(role)||DEMO_ALERTS;document.body.dataset.profile=role
  $('authScreen').hidden=true;document.querySelector('main').hidden=false
@@ -656,6 +675,7 @@ function enterGuest(){
  authMode='guest';authSession=null;authNotice='';authError=''
  try{overrides=JSON.parse(localStorage.getItem(storage)||'{}')||{}}catch{}
  try{budgetSort=localStorage.getItem('ml-budget-sort')||'status';budgetOrder=localStorage.getItem('ml-budget-order')||'default'}catch{}
+ loadMerchantRules('guest')
  setAuthContext('guest')
  role=preferences().role;rows=scenario(role)||DEMO_ALERTS;document.body.dataset.profile=role
  $('authScreen').hidden=true;document.querySelector('main').hidden=false

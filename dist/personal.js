@@ -3,6 +3,7 @@ import {parseLines,pdfLines} from './statements.js'
 import {clientId,initGoogle,connect,findMail,configure,clearGoogle,gmailStatus,disconnectGmail} from './google.js'
 import {changePlan} from './journey.js'
 import {loadAccountJson,saveAccountJson,removeAccountJson,loadGuestProfile,saveGuestProfile,escHtml as safe} from './auth.js'
+import {markAlreadyImported,lookupMerchantRule} from './insights.js'
 
 const kinds=['Build savings','Monthly spending limit','Preserve balance','Reduce debt']
 const $=id=>document.getElementById(id)
@@ -333,9 +334,11 @@ export function setup(render,activate,hooks={}){
    const rawLines=pdf?(options._lines||await pdfLines(data,askPassword)):data.split(/\r?\n/)
    const result=parseLines(rawLines,pdf,options)
    if(id!==serial||!box.isConnected)return
-   const {rows,miss,headers=[],detectedFormat='',balanceCheck=null}=result
-   if(!rows.length&&(pdf||!headers.length))throw Error('No supported transactions found. Try the CSV template.')
-   if(rows.length>2500)throw Error('Please split the file into batches of up to 2,500 rows.')
+   const {rows:rawRows,miss,headers=[],detectedFormat='',balanceCheck=null}=result
+   if(!rawRows.length&&(pdf||!headers.length))throw Error('No supported transactions found. Try the CSV template.')
+   if(rawRows.length>2500)throw Error('Please split the file into batches of up to 2,500 rows.')
+   const ruled=rawRows.map(t=>{const r=lookupMerchantRule(t.merchant);return r?{...t,category:r,savedRule:true}:t})
+   const {rows,duplicateCount}=markAlreadyImported(ruled,imports)
    const balHtml=balanceCheck?(balanceCheck.mismatches===0?`<span class="balOk">Balance check: ${balanceCheck.matched}/${balanceCheck.checked} rows match</span>`:`<span class="balWarn">Balance check: ${balanceCheck.mismatches} of ${balanceCheck.checked} rows differ — verify order &amp; signs</span>`):''
    const colOpts=(sel='')=>'<option value="auto">Auto-detect</option><option value="-1" '+(String(sel)==='-1'?'selected':'')+'>None</option>'+headers.map((h,i)=>`<option value="${i}" ${String(i)===String(sel)?'selected':''}>${safe(h)}</option>`).join('')
    const curMap=options.mapping||{}
@@ -350,12 +353,12 @@ export function setup(render,activate,hooks={}){
     <label>Balance<select data-map="balance">${colOpts(curMap.balance)}</select></label>
    </div><button type="button" id="applyMap">Re-read with mapping</button></details>`:''
    box.innerHTML=`<h3>${source} · ${rows.length} recognised</h3>
-   <div class="importMeta">${detectedFormat?`<span class="formatBadge">${safe(detectedFormat)}</span>`:''}${balHtml}</div>
-   <p>Check amounts, direction and suggested categories. Uncheck incorrect entries. Missing categories use a local Indian merchant classifier; uncertain matches stay uncategorised.</p>
+   <div class="importMeta">${detectedFormat?`<span class="formatBadge">${safe(detectedFormat)}</span>`:''}${balHtml}${duplicateCount?`<span class="dupBadge">${duplicateCount} already imported · unchecked</span>`:''}</div>
+   <p>Check amounts, direction and suggested categories. Uncheck incorrect entries. Missing categories use saved rules first, then a local Indian merchant classifier.</p>
    <label class="flipRow"><input type="checkbox" id="flipSigns" ${options.flipSigns?'checked':''}> Flip debit/credit signs (for inverted credit card exports)</label>
    ${mapperHtml}
    ${miss.length?`<details><summary>${miss.length} unmatched lines · inspect</summary>${miss.slice(0,50).map(v=>'<p>'+safe(v)+'</p>').join('')}${miss.length>50?'<small>Showing first 50 unmatched lines.</small>':''}</details>`:''}
-   <div class="checkRows">${rows.map((t,i)=>`<label><input type="checkbox" data-row-idx="${i}" checked value="${i}"><span>${safe(t.merchant)}<small>${t.date} · ${safe(t.account||'Default account')}</small><small>${safe(t.category)}${t.categoryHint?' · Local ML suggestion: '+safe(t.categoryHint.example)+' ('+t.categoryHint.similarity+'% text similarity)':''}</small></span><b>${t.direction==='credit'?'+':'−'}${money(t.amount)}</b></label>`).join('')}</div>
+   <div class="checkRows">${rows.map((t,i)=>`<label><input type="checkbox" data-row-idx="${i}" ${t.alreadyImported?'':'checked'} value="${i}"><span>${safe(t.merchant)}${t.alreadyImported?' <span class="dupBadge">Already imported</span>':''}${t.savedRule?' <span class="ruleBadge">Saved rule</span>':''}<small>${t.date} · ${safe(t.account||'Default account')}</small><small>${safe(t.category)}${!t.savedRule&&t.categoryHint?' · Local ML suggestion: '+safe(t.categoryHint.example)+' ('+t.categoryHint.similarity+'% text similarity)':''}</small></span><b>${t.direction==='credit'?'+':'−'}${money(t.amount)}</b></label>`).join('')}</div>
    <p id="sums"></p><button class="primary" id="accept">Use selected transactions</button>`
    const chosen=()=>Array.from(box.querySelectorAll('input[data-row-idx]:checked'),c=>rows[+c.value])
    const updateSums=()=>{const a=chosen();$('sums').textContent=a.length+' selected · '+['debit','credit'].map(d=>d+' '+money(a.reduce((n,r)=>n+(r.direction===d?r.amount:0),0))).join(' · ');$('accept').disabled=!a.length}
@@ -406,29 +409,33 @@ export function setup(render,activate,hooks={}){
     }
    }
    if(id!==serial||!box.isConnected)return
-   const rows=[],miss=[],formats=new Set(),balSummary=[]
+   const rawBatchRows=[],miss=[],formats=new Set(),balSummary=[]
    for(const pf of parsedFiles){
     try{
      const res=parseLines(pf.rawLines,pf.pdf,{flipSigns:!!options.flipSigns})
      if(res.detectedFormat)formats.add(res.detectedFormat)
      if(res.balanceCheck)balSummary.push(`${pf.name}: ${res.balanceCheck.mismatches===0?`${res.balanceCheck.matched}/${res.balanceCheck.checked} match`:`${res.balanceCheck.mismatches} differ`}`)
-     for(const r of res.rows)rows.push({...r,_source:pf.source,_file:pf.name})
+     for(const r of res.rows){
+      const savedCat=lookupMerchantRule(r.merchant)
+      rawBatchRows.push({...r,...(savedCat?{category:savedCat,savedRule:true}:{}),_source:pf.source,_file:pf.name})
+     }
      for(const m of res.miss)miss.push(`${pf.name}: ${m}`)
      if(!res.rows.length)errors.push({name:pf.name,msg:'No supported transactions recognised.'})
     }catch(err){errors.push({name:pf.name,msg:err?.message||'Could not parse file.'})}
    }
+   const {rows,duplicateCount}=markAlreadyImported(rawBatchRows,imports)
    if(!rows.length)throw Error('No supported transactions found across selected files.'+(errors.length?' '+errors.map(e=>`${e.name} (${e.msg})`).join('; '):''))
    if(rows.length>2500)throw Error(`Combined batch has ${rows.length} rows (limit 2,500 per import). Import in smaller batches.`)
    const errHtml=errors.length?`<div class="batchWarn"><b>${errors.length} file${errors.length===1?'':'s'} skipped:</b>${errors.map(e=>`<p>${safe(e.name)} · ${safe(e.msg)}</p>`).join('')}</div>`:''
    const balHtml=balSummary.length?`<span class="balOk">Balance checks: ${safe(balSummary.slice(0,3).join(' · '))}${balSummary.length>3?'…':''}</span>`:''
    const clearPwBtn=cachedPdfPassword?`<button type="button" id="clearPdfPw" class="authLinkBtn">Clear cached PDF password</button>`:''
    box.innerHTML=`<h3>Batch · ${parsedFiles.length-errors.filter(e=>e.msg==='No supported transactions recognised.').length} of ${files.length} files · ${rows.length} recognised</h3>
-   <div class="importMeta">${[...formats].map(fm=>`<span class="formatBadge">${safe(fm)}</span>`).join('')}${balHtml}${clearPwBtn}</div>
+   <div class="importMeta">${[...formats].map(fm=>`<span class="formatBadge">${safe(fm)}</span>`).join('')}${balHtml}${duplicateCount?`<span class="dupBadge">${duplicateCount} already imported · unchecked</span>`:''}${clearPwBtn}</div>
    ${errHtml}
    <p>Check amounts, direction and suggested categories. Uncheck incorrect entries before adding.</p>
    <label class="flipRow"><input type="checkbox" id="flipSigns" ${options.flipSigns?'checked':''}> Flip debit/credit signs (for inverted credit card exports)</label>
    ${miss.length?`<details><summary>${miss.length} unmatched lines · inspect</summary>${miss.slice(0,50).map(v=>'<p>'+safe(v)+'</p>').join('')}${miss.length>50?'<small>Showing first 50 unmatched lines.</small>':''}</details>`:''}
-   <div class="checkRows">${rows.map((t,i)=>`<label><input type="checkbox" data-row-idx="${i}" checked value="${i}"><span>${safe(t.merchant)}<small>${t.date} · ${safe(t.account||'Default account')} · ${safe(t._file)}</small><small>${safe(t.category)}${t.categoryHint?' · Local ML suggestion: '+safe(t.categoryHint.example)+' ('+t.categoryHint.similarity+'% text similarity)':''}</small></span><b>${t.direction==='credit'?'+':'−'}${money(t.amount)}</b></label>`).join('')}</div>
+   <div class="checkRows">${rows.map((t,i)=>`<label><input type="checkbox" data-row-idx="${i}" ${t.alreadyImported?'':'checked'} value="${i}"><span>${safe(t.merchant)}${t.alreadyImported?' <span class="dupBadge">Already imported</span>':''}${t.savedRule?' <span class="ruleBadge">Saved rule</span>':''}<small>${t.date} · ${safe(t.account||'Default account')} · ${safe(t._file)}</small><small>${safe(t.category)}${!t.savedRule&&t.categoryHint?' · Local ML suggestion: '+safe(t.categoryHint.example)+' ('+t.categoryHint.similarity+'% text similarity)':''}</small></span><b>${t.direction==='credit'?'+':'−'}${money(t.amount)}</b></label>`).join('')}</div>
    <p id="sums"></p><button class="primary" id="accept">Use selected transactions</button>`
    const chosen=()=>Array.from(box.querySelectorAll('input[data-row-idx]:checked'),c=>rows[+c.value])
    const updateSums=()=>{const a=chosen();$('sums').textContent=a.length+' selected · '+['debit','credit'].map(d=>d+' '+money(a.reduce((n,r)=>n+(r.direction===d?r.amount:0),0))).join(' · ');$('accept').disabled=!a.length}
