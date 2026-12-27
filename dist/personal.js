@@ -70,12 +70,32 @@ export function setAuthContext(mode,user=null){
  return {returning:false,onboardingDone:false}
 }
 
+const ROLE_DEFAULTS={
+ Salaried:['Household budget','Credit cards','Savings & investments'],
+ Retired:['Retirement corpus','Healthcare','Family support'],
+ Homemaker:['Household budget','Family support','Education'],
+ Family:['Household budget','Family support','Education','Savings & investments'],
+ 'Self-employed':['Household budget','Credit cards','Savings & investments','Debt reduction'],
+ Student:['Education','Household budget','Savings & investments']
+}
+function focusFieldset(chosen,roleName){
+ const defaults=ROLE_DEFAULTS[roleName]||ROLE_DEFAULTS.Salaried
+ return `<fieldset class="wide focus"><legend>What goals or areas do you want to track?</legend><div class="focusTools"><small>Recommended defaults for ${safe(roleName)} — keep them or pick only what you want.</small><div class="focusBtns"><button type="button" data-focus-preset="recommended">Use defaults</button><button type="button" data-focus-preset="clear">Clear</button></div></div>${objectives.map((v,i)=>`<label><input type="checkbox" value="${i}" ${chosen.includes(v)?'checked':''}>${v}</label>`).join('')}</fieldset>`
+}
+function bindFocusPresets(root,getRole){
+ const apply=list=>root.querySelectorAll('.focus input[type=checkbox]').forEach(c=>{c.checked=list.includes(objectives[+c.value])})
+ root.querySelectorAll('[data-focus-preset]').forEach(b=>b.onclick=()=>{
+  apply(b.dataset.focusPreset==='recommended'?(ROLE_DEFAULTS[getRole()]||ROLE_DEFAULTS.Salaried):[])
+ })
+}
 const options=(values,chosen)=>values.map(v=>`<option ${v===chosen?'selected':''}>${safe(v)}</option>`).join('')
 
 export function openOnboarding(user,onComplete){
  const dlg=$('onboarding')
  if(!dlg||!user)return
  const p={...defaultProfile(),...profile,name:profile.name||user.name||''}
+ const initRole=preferences().role
+ const initFocus=preferences().focus.length?preferences().focus:(ROLE_DEFAULTS[initRole]||ROLE_DEFAULTS.Salaried)
  dlg.innerHTML=`<div class="bar"><strong>Welcome to MoneyLens AI</strong><button type="button" id="obSkipTop" aria-label="Skip onboarding">Skip</button></div>
  <div class="obIdentity"><span class="obBadge" aria-hidden="true">${safe((user.name||user.email||'G').slice(0,1).toUpperCase())}</span><div><b>${safe(user.name||user.email)}</b><small>${safe(user.email)} · Verified with Google</small></div></div>
  <p>Optional setup — tailor your MoneyLens dashboard. Leave any field blank or skip and change it later under Profile.</p>
@@ -84,8 +104,8 @@ export function openOnboarding(user,onComplete){
   <label>Age (optional)<input id="obAge" type="number" min="1" max="120" value="${safe(p.age)}" placeholder="e.g. 28"></label>
   <label>Gender (optional)<select id="obGender">${options(['Prefer not to say','Female','Male','Other'],p.gender)}</select></label>
   <label>Journey character<select id="obAvatar">${options(['Woman','Man','Family'],p.avatar)}</select></label>
-  <label class="wide">Financial profile<select id="obRole">${options(roles,preferences().role)}</select></label>
-  <fieldset class="wide focus"><legend>What goals or areas do you want to track?</legend>${objectives.map((v,i)=>`<label><input type="checkbox" value="${i}" ${preferences().focus.includes(v)?'checked':''}>${v}</label>`).join('')}</fieldset>
+  <label class="wide">Financial profile<select id="obRole">${options(roles,initRole)}</select></label>
+  ${focusFieldset(initFocus,initRole)}
   <label class="wide">Starter goal name (optional)<input id="obGoalName" maxlength="40" placeholder="e.g. Emergency fund"></label>
   <label>Target amount ₹ (optional)<input id="obGoalTarget" type="number" min="1" max="99999999999" placeholder="150000"></label>
   <label>Target month (optional)<input id="obGoalDue" type="month"></label>
@@ -94,6 +114,8 @@ export function openOnboarding(user,onComplete){
   <div class="wide obActions"><button type="button" id="obSkip">Skip for now</button><button class="primary" type="submit">Save &amp; continue</button></div>
  </form>`
  if(!dlg.open)dlg.showModal()
+ bindFocusPresets(dlg,()=>$('obRole').value)
+ $('obRole').onchange=()=>{const hint=dlg.querySelector('.focusTools small');if(hint)hint.textContent='Recommended defaults for '+$('obRole').value+' — keep them or pick only what you want.'}
  $('obGender').onchange=()=>{if(['Female','Male'].includes($('obGender').value))$('obAvatar').value=$('obGender').value==='Male'?'Man':'Woman'}
  const skip=()=>{
   profile={...profile,onboardingDone:true}
@@ -146,7 +168,7 @@ export function setup(render,activate,hooks={}){
     content.innerHTML=`<h2>Your profile</h2><p>${isAuth?'Signed in as <b>'+safe(currentUser.email)+'</b>. Changes apply only to this Google account.':'Guest demo mode. Use a nickname and leave optional fields blank.'}</p>
     <form id="profileForm" class="entry">
     <label class="wide">Financial profile<select id="role">${options(roles,preferences().role)}</select></label>
-    <fieldset class="wide focus"><legend>What do you want to track?</legend>${objectives.map((v,i)=>`<label><input type="checkbox" value="${i}" ${preferences().focus.includes(v)?'checked':''}>${v}</label>`).join('')}</fieldset>
+    ${focusFieldset(preferences().focus,preferences().role)}
     <label>Name (optional)<input id="nick" maxlength="36" value="${safe(profile.name)}" placeholder="Your name"></label>
     <label>Age (optional)<input id="age" type="number" min="1" max="120" value="${safe(profile.age)}"></label>
     <label>Gender (optional)<select id="gender">${options(['Prefer not to say','Female','Male','Other'],profile.gender)}</select></label>
@@ -155,7 +177,10 @@ export function setup(render,activate,hooks={}){
     <small class="wide">One shared view on this device. Adding names doesn’t invite anyone or connect their accounts.</small>
     <label class="wide"><span><input type="checkbox" id="remember" ${remember?'checked':''}> Remember profile and goal amounts on this device${isAuth?' (isolated to this Google account)':''}</span></label>
     <small class="wide">Stored unencrypted in this browser if checked. Leave off on shared devices. Statement data and OAuth tokens are never saved here.</small>
+    <small class="wide">Currently supports India (INR ₹). Multi-country &amp; currency selection coming soon.</small>
     <button class="primary">Save profile</button><button id="forget" type="button">Clear profile & goals</button></form>`
+    bindFocusPresets(content,()=>$('role').value)
+    $('role').onchange=()=>{const hint=content.querySelector('.focusTools small');if(hint)hint.textContent='Recommended defaults for '+$('role').value+' — keep them or pick only what you want.'}
     $('gender').onchange=()=>{if(!$('people').value.trim()&&['Female','Male'].includes($('gender').value))$('character').value=$('gender').value==='Male'?'Man':'Woman'}
     $('people').oninput=()=>{if($('people').value.trim())$('character').value='Family'}
     $('profileForm').onsubmit=e=>{e.preventDefault();profile={...profile,role:$('role').value,focus:Array.from(content.querySelectorAll('.focus input:checked'),c=>objectives[+c.value]),name:$('nick').value.trim(),age:$('age').value,gender:$('gender').value,avatar:$('character').value,people:$('people').value.trim(),onboardingDone:true};remember=$('remember').checked;store();changePlan('avatar',profile.avatar);render();open('goals')}
@@ -268,33 +293,59 @@ export function setup(render,activate,hooks={}){
     }
    }else{
     content.innerHTML=`<h2>Import statements</h2><p>Files are read in this tab. Refreshing or clearing the session removes imported transactions and corrections.</p>
+    <small>Designed for Indian INR bank and credit-card statements. Recognition is best-effort; verify the preview before importing. Multi-currency is not supported.</small>
     <div class="entry"><label>Account nickname<input id="bankName" placeholder="Salary account" maxlength="42"></label><label>Account type<select id="bankKind"><option>Savings</option><option>Credit card</option></select></label></div>
     ${authMode==='authenticated'?'<label class="drop">Choose a CSV or text PDF<input id="file" type="file" accept=".csv,.pdf"></label>':'<p>Guest mode uses the built-in synthetic statement only. Sign in to upload personal files.</p><button id="guestImportLogin" type="button">Sign in to upload</button>'}
     <div class="actions"><button id="example">Try sample statement</button><a href="./sample.csv" download>CSV template</a></div>
-    <details><summary>Supported formats</summary><p>INR only. CSV with Date, Description, Debit and Credit, or a signed Amount (negative for payments, positive for receipts). Optional Direction, Category, Reference, Account, Account Type and Time. CSV account fields override the labels above.</p>
-    <p>PDF example — 12/12/2026 Metro 180.00 DR. One transaction per line with DR/CR or signed amounts. Scans and complex tables may require a CSV export. Check all totals against the original.</p></details>
+    <details><summary>Supported formats</summary><p>INR only. Recognises common HDFC, ICICI, SBI, Axis, Kotak and generic bank/credit-card CSV layouts (including metadata header rows, UTF-8 BOM, separate Withdrawal/Deposit or signed Amount with Cr/Dr, parentheses, and Balance checks).</p>
+    <p>PDF statements with one or two dates (Txn/Value Date), description, amount + DR/CR or sign, and optional running balance are extracted locally. Use <b>Adjust CSV columns</b> or <b>Flip debit/credit signs</b> in the preview for non-standard exports.</p></details>
     <div id="preview" role="status"></div>`
     $('example').onclick=async()=>{try{await read(await (await fetch('./sample.csv')).text(),false,'Sample CSV')}catch{if($('preview'))$('preview').textContent='Sample unavailable.'}}
     if($('guestImportLogin'))$('guestImportLogin').onclick=()=>{modal.close();hooks.onOpenLogin?.()}
     if($('file'))$('file').onchange=async e=>{const user=currentUser;if(authMode!=='authenticated'||!user)return;const f=e.target.files[0];if(!f)return;if(f.size>10485760){$('preview').textContent='Please select a file below 10 MB.';return}const pdf=/\.pdf$/i.test(f.name);try{const data=pdf?new Uint8Array(await f.arrayBuffer()):await f.text();if(currentUser!==user||authMode!=='authenticated'||!e.target.isConnected)return;await read(data,pdf,pdf?'PDF':'CSV')}catch{if($('preview'))$('preview').textContent='File could not be opened.'}}
    }
  }
- async function read(data,pdf,source){
+ async function read(data,pdf,source,options={}){
   const box=$('preview');if(!box||authMode==='gate'||(authMode==='guest'&&source!=='Sample CSV'))return
   const id=++serial;box.onchange=null;box.textContent='Reading statement…'
   try{
-   const result=parseLines(pdf?await pdfLines(data,askPassword):data.split(/\r?\n/),pdf)
+   const rawLines=pdf?(options._lines||await pdfLines(data,askPassword)):data.split(/\r?\n/)
+   const result=parseLines(rawLines,pdf,options)
    if(id!==serial||!box.isConnected)return
-   const {rows,miss}=result
-   if(!rows.length)throw Error('No supported transactions found. Try a CSV export or the sample template.')
+   const {rows,miss,headers=[],detectedFormat='',balanceCheck=null}=result
+   if(!rows.length&&(pdf||!headers.length))throw Error('No supported transactions found. Try the CSV template.')
    if(rows.length>2500)throw Error('Please split the file into batches of up to 2,500 rows.')
-   box.innerHTML=`<h3>${source} · ${rows.length} recognised</h3><p>Check amounts, direction and suggested categories. Uncheck incorrect entries. A preview may omit rows. Missing categories are suggested by a local merchant classifier; uncertain matches remain uncategorised.</p>
-   ${miss.length?`<details><summary>${miss.length} unmatched lines · inspect</summary>${miss.map(v=>'<p>'+safe(v)+'</p>').join('')}</details>`:''}
-   <div class="checkRows">${rows.map((t,i)=>`<label><input type="checkbox" checked value="${i}"><span>${safe(t.merchant)}<small>${t.date} · ${safe(t.account||'Default account')}</small><small>${safe(t.category)}${t.categoryHint?' · Local ML suggestion: '+safe(t.categoryHint.example)+' ('+t.categoryHint.similarity+'% text similarity)':''}</small></span><b>${t.direction==='credit'?'+':'−'}${money(t.amount)}</b></label>`).join('')}</div>
+   const balHtml=balanceCheck?(balanceCheck.mismatches===0?`<span class="balOk">Balance check: ${balanceCheck.matched}/${balanceCheck.checked} rows match</span>`:`<span class="balWarn">Balance check: ${balanceCheck.mismatches} of ${balanceCheck.checked} rows differ — verify order &amp; signs</span>`):''
+   const colOpts=(sel='')=>'<option value="auto">Auto-detect</option><option value="-1" '+(String(sel)==='-1'?'selected':'')+'>None</option>'+headers.map((h,i)=>`<option value="${i}" ${String(i)===String(sel)?'selected':''}>${safe(h)}</option>`).join('')
+   const curMap=options.mapping||{}
+   const mapperHtml=!pdf&&headers.length?`<details class="mapBox" ${rows.length?'':'open'}><summary>Adjust CSV columns (optional)</summary><div class="mapGrid">
+    <label>Date<select data-map="date">${colOpts(curMap.date)}</select></label>
+    <label>Description<select data-map="merchant">${colOpts(curMap.merchant)}</select></label>
+    <label>Debit / Withdrawal<select data-map="debit">${colOpts(curMap.debit)}</select></label>
+    <label>Credit / Deposit<select data-map="credit">${colOpts(curMap.credit)}</select></label>
+    <label>Single Amount<select data-map="amount">${colOpts(curMap.amount)}</select></label>
+    <label>Dr/Cr Direction<select data-map="direction">${colOpts(curMap.direction)}</select></label>
+    <label>Reference / UTR<select data-map="reference">${colOpts(curMap.reference)}</select></label>
+    <label>Balance<select data-map="balance">${colOpts(curMap.balance)}</select></label>
+   </div><button type="button" id="applyMap">Re-read with mapping</button></details>`:''
+   box.innerHTML=`<h3>${source} · ${rows.length} recognised</h3>
+   <div class="importMeta">${detectedFormat?`<span class="formatBadge">${safe(detectedFormat)}</span>`:''}${balHtml}</div>
+   <p>Check amounts, direction and suggested categories. Uncheck incorrect entries. Missing categories use a local Indian merchant classifier; uncertain matches stay uncategorised.</p>
+   <label class="flipRow"><input type="checkbox" id="flipSigns" ${options.flipSigns?'checked':''}> Flip debit/credit signs (for inverted credit card exports)</label>
+   ${mapperHtml}
+   ${miss.length?`<details><summary>${miss.length} unmatched lines · inspect</summary>${miss.slice(0,50).map(v=>'<p>'+safe(v)+'</p>').join('')}${miss.length>50?'<small>Showing first 50 unmatched lines.</small>':''}</details>`:''}
+   <div class="checkRows">${rows.map((t,i)=>`<label><input type="checkbox" data-row-idx="${i}" checked value="${i}"><span>${safe(t.merchant)}<small>${t.date} · ${safe(t.account||'Default account')}</small><small>${safe(t.category)}${t.categoryHint?' · Local ML suggestion: '+safe(t.categoryHint.example)+' ('+t.categoryHint.similarity+'% text similarity)':''}</small></span><b>${t.direction==='credit'?'+':'−'}${money(t.amount)}</b></label>`).join('')}</div>
    <p id="sums"></p><button class="primary" id="accept">Use selected transactions</button>`
-   const chosen=()=>Array.from(box.querySelectorAll('input:checked'),c=>rows[+c.value])
-   box.onchange=()=>{const a=chosen();$('sums').textContent=a.length+' selected · '+['debit','credit'].map(d=>d+' '+money(a.reduce((n,r)=>n+(r.direction===d?r.amount:0),0))).join(' · ');$('accept').disabled=!a.length}
-   box.onchange()
+   const chosen=()=>Array.from(box.querySelectorAll('input[data-row-idx]:checked'),c=>rows[+c.value])
+   const updateSums=()=>{const a=chosen();$('sums').textContent=a.length+' selected · '+['debit','credit'].map(d=>d+' '+money(a.reduce((n,r)=>n+(r.direction===d?r.amount:0),0))).join(' · ');$('accept').disabled=!a.length}
+   box.onchange=e=>{if(e.target.matches('input[data-row-idx]'))updateSums()}
+   updateSums()
+   $('flipSigns').onchange=e=>read(data,pdf,source,{...options,flipSigns:e.target.checked,_lines:rawLines})
+   if($('applyMap'))$('applyMap').onclick=()=>{
+    const mapping={}
+    box.querySelectorAll('[data-map]').forEach(s=>{if(s.value!=='auto')mapping[s.dataset.map]=Number(s.value)})
+    read(data,pdf,source,{...options,mapping,flipSigns:$('flipSigns').checked,_lines:rawLines})
+   }
    $('accept').onclick=()=>{
     if(id!==serial||!box.isConnected||authMode==='gate'||(authMode==='guest'&&source!=='Sample CSV'))return
     const list=chosen()

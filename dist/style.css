@@ -383,6 +383,22 @@ button.budgetRow{border:0;border-radius:0;border-bottom:1px solid var(--line)}
 .obBadge{display:inline-grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--accent);color:var(--bg);font-weight:800;font-size:16px;flex-shrink:0}
 .obRemember span{display:flex;align-items:flex-start;gap:10px;font-size:13px;font-weight:500;line-height:1.4}
 .obRemember input[type=checkbox]{margin-top:2px}
+.focusTools{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:2px}
+.focusTools small{margin:0}
+.focusBtns{display:flex;gap:6px;flex-wrap:wrap}
+.focusBtns button{min-height:30px;padding:4px 10px;font-size:12px;border-radius:999px}
+.importMeta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.formatBadge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:var(--wash);color:var(--accent);font-size:12px;font-weight:700}
+.balOk{color:var(--accent);font-size:12px;font-weight:600}
+.balWarn{color:#b34c31;font-size:12px;font-weight:600}
+[data-theme=dark] .balWarn{color:#ffac9a}
+.mapBox{border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:10px 0;background:var(--shade)}
+.mapBox>summary{border:0;padding:4px 0;font-size:13px;font-weight:650;color:var(--accent)}
+.mapGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin:8px 0}
+.mapGrid label{display:grid;gap:4px;font-size:12px;font-weight:600}
+.mapGrid select{min-height:36px;padding:6px 8px;font-size:12px}
+.flipRow{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin:8px 0;cursor:pointer}
+@media(max-width:530px){.mapGrid{grid-template-columns:1fr}}
 .obActions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:6px}
 .welcomeBanner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;margin:10px 0 0;border-radius:12px;background:var(--wash);border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);font-size:13px;flex-wrap:wrap}
 .guestBadge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;background:color-mix(in srgb,#d6a153 18%,var(--card));border:1px solid color-mix(in srgb,#d6a153 50%,transparent);color:var(--ink);font-size:11px;font-weight:750;letter-spacing:.04em}
