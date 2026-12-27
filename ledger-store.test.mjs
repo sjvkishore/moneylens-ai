@@ -146,3 +146,16 @@ assert.match(histHtml, /Duplicate/)
 assert.match(histHtml, /Partially Imported/)
 
 console.log('PASS ledger-store: all 8 multi-bank, 6-month, overlap, duplicate, budget, card-repayment, retry & delete scenarios passed')
+
+
+// V24: matched incoming/outgoing card payments and transfers are not double-counted.
+const payments=[{kind:'card_repayment',date:'2026-12-01',direction:'debit',amount:2000},{kind:'card_repayment',date:'2026-12-01',direction:'credit',amount:2000},{kind:'internal_transfer',date:'2026-12-01',direction:'debit',amount:1000},{kind:'internal_transfer',date:'2026-12-01',direction:'credit',amount:1000}]
+assert.equal(computePeriodAnalytics(payments).totals.repayments,2000)
+assert.equal(computePeriodAnalytics(payments).totals.transfers,1000)
+const overrideState=createLedgerState()
+const sameRow=makeRow('2026-12-12','Metro',180,'debit','HDFC Savings','savings','R1','Transport')
+commitStatementImport(overrideState,{account:'HDFC Savings',rows:[sameRow]})
+assert.equal(commitStatementImport(overrideState,{account:'HDFC Savings',rows:[sameRow]}).added.length,0)
+assert.equal(commitStatementImport(overrideState,{account:'HDFC Savings',rows:[{...sameRow,allowDuplicate:true}]}).added.length,1)
+assert.equal(overrideState.transactions.length,2)
+console.log('PASS V24 outgoing-only repayment/transfer totals, explicit duplicate override')
