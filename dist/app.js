@@ -8,7 +8,7 @@ import {finances,fields,scenario,classify,panel,buckets} from './household.js'
 import {setup,personal,preferences,switchRole,savedGoals,setAuthContext,resetPersonalState,openOnboarding} from './personal.js'
 import {journey,changePlan,resetJourney} from "./journey.js"
 import {compareSpend,comparisonText} from './comparison.js'
-import {clientId as googleClientId,configure as configureGoogle,clearGoogle,renderGoogleSignInButton,signInWithGooglePopup,signOutGoogle,disconnectGmail,gmailStatus} from './google.js'
+import {clientId as googleClientId,configure as configureGoogle,clearGoogle,renderGoogleSignInButton,signOutGoogle,disconnectGmail,gmailStatus} from './google.js'
 import {restoreAuthState,saveAuthSession,clearAuthSession,setGuestMode,isSessionExpired,remainingMinutes,renderLoginScreen,loadAccountJson,saveAccountJson,escHtml} from './auth.js'
 let compareMonths=1
 function spendingWidget(){
@@ -33,7 +33,7 @@ const rupees=n=>'₹'+Number(n.toFixed(2)).toLocaleString('en-IN',{maximumFracti
 const label=m=>new Date(m+'-01T12:00').toLocaleDateString('en-IN',{month:'long',year:'numeric'})
 const offline=document.body.hasAttribute('data-offline')
 const storage='moneylens-demo-v3'
-let authMode='gate',authSession=null,expiryTimer=null,welcomeMsg='',authBusy=false,authNotice='',authError=''
+let gateVersion=0,authMode='gate',authSession=null,expiryTimer=null,welcomeMsg='',authBusy=false,authNotice='',authError=''
 let overrides={}
 let demo=true, rows=DEMO_ALERTS, accounts=DEMO_ACCOUNTS, month='2026-12', view='Overview', filter='', search='', narrative='', busy=false, saved=true
 let all=[],matches=[],current=[],summary,revision=0
@@ -363,7 +363,7 @@ function render(){
  const welcomeBar=welcomeMsg&&authMode==='authenticated'?`<div class="welcomeBanner" role="status"><span>${esc(welcomeMsg)}</span><button type="button" id="dismissWelcome" class="authLinkBtn">Dismiss</button></div>`:''
  $('screen').innerHTML=welcomeBar+personal(demo,funds.spent,month,'Overview')+'<div class="bar heading"><div><small>'+headingTag+'</small><h2>'+esc(view==='Overview'?presets[role][0]:view==='BudgetSettings'?'Budget settings':view==='Year'?'Year in review':view)+'</h2></div><select id="month" aria-label="Month">'+months.map(m=>'<option value="'+m+'" '+(m===month?'selected':'')+'>'+label(m)+'</option>').join('')+'</select></div>'+
  '<nav class="appNav" aria-label="Main navigation">'+navs.map(([v,n,i])=>`<button aria-pressed="${active===v}" data-view="${v}"><span aria-hidden="true">${i}</span>${n}</button>`).join('')+'</nav>'+subnav+content
- document.querySelector('footer').textContent=authMode==='guest'?(demo?'Guest synthetic demo (not signed in) · No bank accounts connected.':isSample?'Guest · Synthetic sample CSV · No bank accounts connected. Review all matches before using totals.':'Guest · Local statements · INR · Check recognised totals before relying on them.'):(demo?'Synthetic demo · Signed in as '+authSession.email+' · No bank accounts connected.':isSample?'Synthetic sample CSV · Signed in · No bank accounts connected. Review all matches before relying on them.':'Local statements · Signed in · INR · Check recognised totals before relying on them.')
+ document.querySelector('footer').textContent=authMode==='guest'?(demo?'Guest synthetic demo (not signed in) · No bank accounts connected.':isSample?'Guest · Synthetic sample CSV · No bank accounts connected. Review all matches before using totals.':'Guest · Synthetic sample only.'):(demo?'Synthetic demo · Signed in as '+authSession.email+' · No bank accounts connected.':isSample?'Synthetic sample CSV · Signed in · No bank accounts connected. Review all matches before relying on them.':'Local statements · Signed in · INR · Check recognised totals before relying on them.')
  $('month').hidden=view==='Year'
   if($('day'))updateDay()
 
@@ -586,6 +586,7 @@ function renderAccountHeader(){
  $('acctGmail').addEventListener('click',()=>{$('accountMenu')?.removeAttribute('open')})
 }
 function showAuthGate({notice='',error=''}={}){
+ const version=++gateVersion
  authNotice=notice;authError=error;authMode='gate';authSession=null
  document.querySelector('main').hidden=true
  const gate=$('authScreen');gate.hidden=false
@@ -604,21 +605,22 @@ function showAuthGate({notice='',error=''}={}){
  if(clearBtn)clearBtn.onclick=()=>{clearGoogle();showAuthGate({notice:'OAuth client ID cleared.'})}
  const slot=$('gisButtonSlot')
  if(slot&&googleClientId){
-  renderGoogleSignInButton(slot,{
-   theme:night?'filled_black':'outline',
-   onCredential:session=>{authBusy=false;enterAuthenticated(session)},
-   onError:err=>{authBusy=false;showAuthGate({error:err?.message||'Google sign-in failed or was denied.'})}
-  })
- }
- const popup=$('googlePopupBtn')
- if(popup)popup.onclick=async()=>{
-  authBusy=true;popup.disabled=true;popup.querySelector('span:last-child').textContent='Verifying with Google…'
-  try{
-   const session=await signInWithGooglePopup({selectAccount:true})
-   authBusy=false;enterAuthenticated(session)
-  }catch(err){
-   authBusy=false;showAuthGate({error:err?.message||'Google sign-in was cancelled or denied.'})
+  const id=googleClientId
+  const load=async()=>{
+   const status=$('gisStatus')
+   try{
+    await configureGoogle(id)
+    if(version!==gateVersion||authMode!=='gate')return
+    if(!renderGoogleSignInButton(slot,{
+     theme:night?'filled_black':'outline',
+     onCredential:session=>{if(version===gateVersion&&authMode==='gate'){authBusy=false;enterAuthenticated(session)}},
+     onError:err=>{if(version===gateVersion&&authMode==='gate'){authBusy=false;showAuthGate({error:err?.message||'Google sign-in failed or was denied.'})}}
+    }))throw Error('Google sign-in button unavailable. Retry loading.')
+    if(status)status.textContent=''
+   }catch(err){if(version===gateVersion&&status)status.textContent=err.message}
   }
+  $('googleRetry').onclick=load
+  load()
  }
  const guest=$('enterGuestDemo')
  if(guest)guest.onclick=()=>enterGuest()
@@ -629,7 +631,7 @@ function openLoginGate(){
  showAuthGate({notice:'Sign in with Google for an isolated personal workspace, or return to the synthetic demo.'})
 }
 function enterAuthenticated(session,{isResume=false}={}){
- resetAllState();clearExpiryTimer();saveAuthSession(session)
+ gateVersion++;resetAllState();clearExpiryTimer();saveAuthSession(session)
  authMode='authenticated';authSession=session;authNotice='';authError=''
  const savedPrefs=loadAccountJson(session.sub,'budget-prefs')
  if(savedPrefs){budgetSort=savedPrefs.budgetSort||'status';budgetOrder=savedPrefs.budgetOrder||'default'}
@@ -650,7 +652,7 @@ function enterAuthenticated(session,{isResume=false}={}){
  }
 }
 function enterGuest(){
- resetAllState();clearExpiryTimer();disconnectGmail();setGuestMode()
+ gateVersion++;resetAllState();clearExpiryTimer();disconnectGmail();setGuestMode()
  authMode='guest';authSession=null;authNotice='';authError=''
  try{overrides=JSON.parse(localStorage.getItem(storage)||'{}')||{}}catch{}
  try{budgetSort=localStorage.getItem('ml-budget-sort')||'status';budgetOrder=localStorage.getItem('ml-budget-order')||'default'}catch{}
@@ -666,16 +668,13 @@ function logout(reason='You have been signed out. In-memory statements and token
 function switchAccount(){
  signOutGoogle();clearExpiryTimer();clearAuthSession();resetPersonalState();resetAllState()
  showAuthGate({notice:'Choose a different Google account to sign in. Previous account data was cleared.'})
- if(googleClientId){
-  signInWithGooglePopup({selectAccount:true})
-   .then(session=>enterAuthenticated(session))
-   .catch(err=>showAuthGate({error:err?.message||'Account switch cancelled.'}))
- }
+
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkSessionExpiry()})
 window.addEventListener('focus',()=>checkSessionExpiry())
 setup(render,(data,bankList)=>{
- if(checkSessionExpiry())return
+ if(checkSessionExpiry()||authMode==='gate')return
+ if(authMode==='guest'&&data&&!data.every(t=>t.source==='Sample CSV'))return
  const wasDemo=demo
  if(!data||demo){assignments={};plan={};perRole={};book=newBook(!data)}
  topic=person=''
