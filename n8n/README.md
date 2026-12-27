@@ -37,7 +37,7 @@ node n8n/verify.mjs
 | n8n acceptance run | 11 valid; 2 candidate records; INR 7,380 Dec debit; 598 bytes | User-provided Execution 38 report |
 | CSV output | SHA-256 da61d0dfc771d674969a7d3f01137975afcb0f9d420ab4f47c2530d48b5dd569 | Locally recomputed from exported Code node logic and attached CSV; exact bytes match |
 | Browser import | 11 recognized; all three suggestions confirmed; INR 4,600 final | User-provided Antigravity browser report, V19; staged CSV, not directly downloaded by tester |
-| Malformed fixture | 1 valid, 7 rejected | Independently reproduced in Node.js (not yet executed on hosted n8n) |
+| Malformed fixture | 1 valid, 7 rejected | User-provided live n8n screenshot, 27 December 2026: 8 inputs, True 1, False 7, success in 2.662 s; independently reproduced in Node.js |
 | V19 persona, budget, accessibility, labels, explanations | Targeted retests passed; no remaining High/Medium issues reported | User-provided Antigravity report; mobile emulation only |
 | Actual connected Gmail, auto-sync, server API | Not implemented/tested by this workflow | Future scope |
 
@@ -48,4 +48,4 @@ node n8n/verify.mjs
 - The summary is specific to December 2026. Parameterize the date range before extending.
 - The two identical D4 rows are preserved; two flagged candidate rows correspond to one duplicate exclusion in this fixture. Normalization flags exact normalized matches; the app performs separate, user-confirmed reconciliation.
 - The normalizer collapses whitespace in text, including references; it does not preserve all original whitespace verbatim. Before real ingestion, tighten account type lookup, numeric precision and amount limits, reference preservation, input validation and spreadsheet-safe exports. The app importer is line-oriented; quoted multiline fields must not be supplied.
-- Live n8n malformed-fixture execution, physical Android testing and production Gmail authorization are not verified.
+- Physical Android testing and production Gmail authorization are not verified. The hosted n8n malformed fixture passed branch-count verification; individual rejection messages were verified in Node.js, not shown in the screenshot.
