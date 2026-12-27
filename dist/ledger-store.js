@@ -142,7 +142,7 @@ export function commitStatementImport(state, {
   const existingExact = state.statements.find(
     s => s.active && s.contentHash === contentHash && s.accountId === defaultAccountId
   )
-  if (existingExact) {
+  if (existingExact && !normalized.some(r=>r.allowDuplicate===true)) {
     const record = {
       id: stmtId,
       fileName,
@@ -186,7 +186,7 @@ export function commitStatementImport(state, {
     const avail = existingCounts.get(fp) || 0
     if (avail > used) {
       consumed.set(fp, used + 1)
-      duplicateRows.push(r)
+      if(r.allowDuplicate===true)uniqueIncoming.push({row:r,fp});else duplicateRows.push(r)
     } else {
       uniqueIncoming.push({ row: r, fp })
     }
@@ -240,6 +240,7 @@ export function commitStatementImport(state, {
   const hasPartial = unmatchedCount > 0 || errors.length > 0 || duplicateRows.length > 0
   const status = hasPartial ? 'Partially Imported' : 'Successful'
   const allWarnings = [...warnings]
+  if(added.some(r=>r.allowDuplicate===true))allWarnings.push('Some previously flagged rows were explicitly included by the user; review reconciliation.')
   if (duplicateRows.length > 0) allWarnings.push(`${duplicateRows.length} overlapping transaction${duplicateRows.length === 1 ? '' : 's'} skipped as already imported.`)
   if (unmatchedCount > 0) allWarnings.push(`${unmatchedCount} unrecognised line${unmatchedCount === 1 ? '' : 's'} were skipped during parsing.`)
 
@@ -441,9 +442,9 @@ export function computePeriodAnalytics(allRows, accounts = [], { mode = 'monthly
       byBank.set(bankName, (byBank.get(bankName) || 0) - amt)
       byCategory.set(catName, (byCategory.get(catName) || 0) - amt)
     } else if (t.kind === 'internal_transfer') {
-      totals.transfers += amt; if (p) p.transfers += amt
+      if(t.direction==='debit'){totals.transfers += amt; if (p) p.transfers += amt}
     } else if (t.kind === 'card_repayment') {
-      totals.repayments += amt; if (p) p.repayments += amt
+      if(t.direction==='debit'){totals.repayments += amt; if (p) p.repayments += amt}
     } else if (t.kind === 'duplicate') {
       totals.duplicates += amt
     }
@@ -477,8 +478,8 @@ export function renderPeriodAnalyticsCard(allRows, accounts = [], opts = {}, rup
       <div><small>Net spending</small><strong>${rupees(data.totals.spending)}</strong></div>
       <div><small>Income</small><strong class="green">${rupees(data.totals.income)}</strong></div>
       <div><small>Refunds</small><strong>${rupees(data.totals.refunds)}</strong></div>
-      <div><small>Card repayments (excl.)</small><strong>${rupees(data.totals.repayments)}</strong></div>
-      <div><small>Own transfers (excl.)</small><strong>${rupees(data.totals.transfers)}</strong></div>
+      <div><small>Card repayments · outgoing (excl.)</small><strong>${rupees(data.totals.repayments)}</strong></div>
+      <div><small>Own transfers · outgoing (excl.)</small><strong>${rupees(data.totals.transfers)}</strong></div>
     </div>
     <div class="paPeriods">${data.periods.map(p => `<div class="paRow"><b>${escHtml(p.period)}</b><span class="paBar"><i style="width:${Math.max(0, Math.min(100, (p.spending / peak) * 100))}%"></i></span><b>${rupees(p.spending)}</b><small>In ${rupees(p.income)} · Ref ${rupees(p.refunds)}</small></div>`).join('') || '<small>No transactions in the selected range.</small>'}</div>
     <div class="paSplit">
