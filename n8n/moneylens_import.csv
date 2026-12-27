@@ -1,0 +1,12 @@
+Date,Description,Debit,Credit,Category,Account,Account Type,Reference
+01/11/2026,Payroll,,80000,Salary,Bank,Savings,N1
+06/11/2026,Namma Metro,180,,,Bank,Savings,N2
+15/11/2026,Groceries,3250,,Food,Bank,Savings,N3
+01/12/2026,Payroll,,80000,Salary,Bank,Savings,D1
+02/12/2026,POS MYNTRA,2600,,,Card,Credit card,D2
+05/12/2026,POS MYNTRA,,600,,Card,Credit card,D3
+09/12/2026,Namma Metro,180,,,Bank,Savings,D4
+09/12/2026,Namma Metro,180,,,Bank,Savings,D4
+10/12/2026,Card bill,2000,,Bills,Bank,Savings,D5
+10/12/2026,Payment received,,2000,Bills,Card,Credit card,D6
+12/12/2026,Blinkit,2420,,,Bank,Savings,D7
