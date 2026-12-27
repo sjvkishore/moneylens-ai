@@ -4,17 +4,17 @@
 
 MoneyLens AI is a static HTML/CSS/JS application (`dist/`) with **no backend auth server or database**. This branch (`feature/auth-onboarding`) adds:
 
-- Mobile-first login gate styled to match V19 (light & dark themes, 360px/390px verified).
+- Mobile-first login gate styled to match V19 (light & dark themes, 360px/390px retest required).
 - Real Google identity verification via **Google Identity Services (GIS)** and local **Web Crypto RS256** verification against Google's public JWKS (`https://www.googleapis.com/oauth2/v3/certs`), checking `alg`, `kid`, signature, `iss`, `aud`, `azp`, `sub`, `email`, `email_verified`, `exp`, `iat`, and `nonce`.
 - Strict separation between **identity scopes** (`openid email profile`) and **optional Gmail read-only PDF import** (`https://www.googleapis.com/auth/gmail.readonly`).
 - Optional first-time profile onboarding modal (name, age, gender, financial profile, journey character, focus areas, optional starter goal, explicit remember checkbox, or Skip).
-- Returning-user welcome flow, session expiry enforcement (timer + focus/visibility checks), logout, and account switching with full in-memory reset.
+- Returning-user welcome flow after a fresh verified sign-in, session expiry enforcement (timer + focus/visibility checks), logout, and account switching with full in-memory reset. Reload requires a new Google sign-in; unsigned stored claims are never trusted.
 - Strict per-account `localStorage` isolation keyed by verified Google `sub` (`ml-acct-v1:<encodeURIComponent(sub)>:<suffix>`), separated from guest synthetic demo keys (`ml-guest-profile-1`, `moneylens-demo-v3`).
 - Retained public **synthetic-only unauthenticated guest demo** (`GUEST · SYNTHETIC DEMO (UNAUTHENTICATED)`) so hackathon judges can review without Google test-user allowlisting.
 
 ## Manual Google Cloud Console Setup
 
-Because no secrets, client IDs, or OAuth credentials are committed, configure your own public **Web application** OAuth Client ID:
+No secrets or private OAuth credentials are committed. For another deployment, configure your own public **Web application** OAuth Client ID:
 
 1. Open [Google Cloud Console → Create project](https://console.cloud.google.com/projectcreate) and create/select **MoneyLens AI**.
 2. *(Optional, only for Gmail PDF import)* Enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com).
@@ -37,11 +37,11 @@ Because no secrets, client IDs, or OAuth credentials are committed, configure yo
 Pick one option:
 
 - **Static deploy (recommended):** Set the `<meta name="moneylens-google-client-id" content="YOUR_ID.apps.googleusercontent.com">` tag in `dist/index.html`, or define `window.MONEYLENS_CONFIG = { googleClientId: 'YOUR_ID.apps.googleusercontent.com' }` before `app.js`.
-- **Runtime testing (no code change):** Open the login screen → *Configure Google OAuth Client ID (Testing)* → paste the public Client ID → *Load real Google Sign-In*, or pass `?google_client_id=YOUR_ID.apps.googleusercontent.com`.
+- **Runtime testing (no code change):** Open the login screen → *Configure Google OAuth Client ID (Testing)* → paste the public Client ID → *Load real Google Sign-In*, if no public ID is configured. The existing hosted origin is configured with the owner-provided public client ID.
 
 ## Browser-Only Limitation & Smallest Viable Production Backend
 
-> **Honest security boundary:** A browser-only static app **cannot provide tamper-proof server-grade authentication**. Client-side RS256 verification protects against forged/mismatched/expired tokens coming through the OAuth flow, and keeps raw tokens out of `localStorage`. However, a user with browser DevTools can modify client JavaScript or `sessionStorage`, and there is no `HttpOnly; Secure; SameSite` session cookie or server-side authorization boundary guarding data.
+> **Honest security boundary:** A browser-only static app **cannot provide tamper-proof server-grade authentication**. Client-side RS256 verification protects against forged/mismatched/expired tokens coming through the OAuth flow, and keeps raw tokens out of `localStorage`. However, a user with browser DevTools can modify client JavaScript, and there is no `HttpOnly; Secure; SameSite` session cookie or server-side authorization boundary guarding data.
 
 ### Smallest Viable Auth Service (if mandatory server-backed auth is required)
 
@@ -58,5 +58,9 @@ Pick one option:
 - **Zero new npm runtime dependencies.**
 - Runtime external dependency (loaded only when a public Client ID is configured): `https://accounts.google.com/gsi/client` and Google JWKS `https://www.googleapis.com/oauth2/v3/certs`.
 - **Never persisted:** raw ID tokens, OAuth access tokens, Gmail tokens, passwords, client secrets, or imported statement rows.
-- **Gmail account mismatch guard:** When signed in, authorizing `gmail.readonly` checks token audience and (when email/sub is returned) rejects a mismatched Gmail inbox to prevent cross-account data leakage.
+- **Gmail account mismatch guard:** When signed in, authorizing `gmail.readonly` requires account identity, verifies token audience and rejects a mismatched or unidentified Gmail inbox to prevent cross-account data leakage.
 - **Cross-account isolation:** Switching accounts or logging out wipes in-memory statements, overrides, budgets, goals, planner/corpus/journey module state, Gmail tokens, and tab `sessionStorage`, then loads only the new account's `ml-acct-v1:<sub>:*` namespace.
+
+## Review updates
+
+Guest mode permits only the built-in synthetic sample and cannot authorize Gmail or upload personal files. Google sign-in uses the GIS ID-token button only; the optional Gmail authorization remains separate. Browser-local sessions do not survive refresh; saved profile preferences are opt-in and restored after a new verified sign-in. Local unit and calculation checks pass; live Google consent and authorized Gmail access must be tested on the registered origin.
