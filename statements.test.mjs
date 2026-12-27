@@ -192,3 +192,12 @@ assert.equal(parseLines(['IndusInd Bank Statement', 'Date,Description,Debit,Cred
 assert.equal(parseLines(['OneCard Statement', 'Date,Description,Amount', '01/12/2026,Test,500 Dr']).detectedAccountType, 'Credit card')
 assert.equal(parseLines(['American Express Statement', 'Date,Description,Amount', '01/12/2026,Test,500 Dr']).detectedBank, 'American Express')
 console.log('PASS expanded banks: HSBC, IDFC FIRST, IndusInd, OneCard, American Express verified')
+
+import {statementCheckStatus} from './dist/statements.js'
+
+const dueOnly=parseLines(['Credit Card Statement','Total Amount Due 50000','01/12/2026 Grocery 100 DR'],true)
+assert.equal(statementCheckStatus(dueOnly.statementCheck),'unavailable')
+assert.equal(statementCheckStatus({debitMatch:true,creditMatch:null}),'partial')
+assert.equal(statementCheckStatus({debitMatch:true,creditMatch:true}),'passed')
+assert.equal(statementCheckStatus({debitMatch:false,creditMatch:true}),'mismatch')
+console.log('PASS V24 statement verification status distinguishes unavailable, partial, passed and mismatched checks')
