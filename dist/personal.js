@@ -293,11 +293,11 @@ export function setup(render,activate,hooks={}){
     }
    }else{
     content.innerHTML=`<h2>Import statements</h2><p>Files are read in this tab. Refreshing or clearing the session removes imported transactions and corrections.</p>
-    <small>Currently supports Indian bank &amp; credit card statements (INR ₹) — HDFC, ICICI, SBI, Axis, Kotak &amp; generic CSV/text PDF. Multi-country &amp; currency selection coming soon.</small>
+    <small>Designed for Indian INR bank and credit-card statements. Recognition is best-effort; verify the preview before importing. Multi-currency is not supported.</small>
     <div class="entry"><label>Account nickname<input id="bankName" placeholder="Salary account" maxlength="42"></label><label>Account type<select id="bankKind"><option>Savings</option><option>Credit card</option></select></label></div>
     ${authMode==='authenticated'?'<label class="drop">Choose a CSV or text PDF<input id="file" type="file" accept=".csv,.pdf"></label>':'<p>Guest mode uses the built-in synthetic statement only. Sign in to upload personal files.</p><button id="guestImportLogin" type="button">Sign in to upload</button>'}
     <div class="actions"><button id="example">Try sample statement</button><a href="./sample.csv" download>CSV template</a></div>
-    <details><summary>Supported formats</summary><p>INR only. Auto-detects HDFC, ICICI, SBI, Axis, Kotak and generic bank/credit-card CSVs (including metadata header rows, UTF-8 BOM, separate Withdrawal/Deposit or signed Amount with Cr/Dr, parentheses, and Balance checks).</p>
+    <details><summary>Supported formats</summary><p>INR only. Recognises common HDFC, ICICI, SBI, Axis, Kotak and generic bank/credit-card CSV layouts (including metadata header rows, UTF-8 BOM, separate Withdrawal/Deposit or signed Amount with Cr/Dr, parentheses, and Balance checks).</p>
     <p>PDF statements with one or two dates (Txn/Value Date), description, amount + DR/CR or sign, and optional running balance are extracted locally. Use <b>Adjust CSV columns</b> or <b>Flip debit/credit signs</b> in the preview for non-standard exports.</p></details>
     <div id="preview" role="status"></div>`
     $('example').onclick=async()=>{try{await read(await (await fetch('./sample.csv')).text(),false,'Sample CSV')}catch{if($('preview'))$('preview').textContent='Sample unavailable.'}}
@@ -313,12 +313,12 @@ export function setup(render,activate,hooks={}){
    const result=parseLines(rawLines,pdf,options)
    if(id!==serial||!box.isConnected)return
    const {rows,miss,headers=[],detectedFormat='',balanceCheck=null}=result
-   if(!rows.length)throw Error('No supported transactions found. Try Adjust CSV columns, Flip signs, or the CSV template.')
+   if(!rows.length&&(pdf||!headers.length))throw Error('No supported transactions found. Try the CSV template.')
    if(rows.length>2500)throw Error('Please split the file into batches of up to 2,500 rows.')
    const balHtml=balanceCheck?(balanceCheck.mismatches===0?`<span class="balOk">Balance check: ${balanceCheck.matched}/${balanceCheck.checked} rows match</span>`:`<span class="balWarn">Balance check: ${balanceCheck.mismatches} of ${balanceCheck.checked} rows differ — verify order &amp; signs</span>`):''
-   const colOpts=(sel='')=>'<option value="-1">Auto / None</option>'+headers.map((h,i)=>`<option value="${i}" ${String(i)===String(sel)?'selected':''}>${safe(h)}</option>`).join('')
+   const colOpts=(sel='')=>'<option value="auto">Auto-detect</option><option value="-1" '+(String(sel)==='-1'?'selected':'')+'>None</option>'+headers.map((h,i)=>`<option value="${i}" ${String(i)===String(sel)?'selected':''}>${safe(h)}</option>`).join('')
    const curMap=options.mapping||{}
-   const mapperHtml=!pdf&&headers.length?`<details class="mapBox"><summary>Adjust CSV columns (optional)</summary><div class="mapGrid">
+   const mapperHtml=!pdf&&headers.length?`<details class="mapBox" ${rows.length?'':'open'}><summary>Adjust CSV columns (optional)</summary><div class="mapGrid">
     <label>Date<select data-map="date">${colOpts(curMap.date)}</select></label>
     <label>Description<select data-map="merchant">${colOpts(curMap.merchant)}</select></label>
     <label>Debit / Withdrawal<select data-map="debit">${colOpts(curMap.debit)}</select></label>
@@ -343,7 +343,7 @@ export function setup(render,activate,hooks={}){
    $('flipSigns').onchange=e=>read(data,pdf,source,{...options,flipSigns:e.target.checked,_lines:rawLines})
    if($('applyMap'))$('applyMap').onclick=()=>{
     const mapping={}
-    box.querySelectorAll('[data-map]').forEach(s=>{if(s.value!=='-1')mapping[s.dataset.map]=Number(s.value)})
+    box.querySelectorAll('[data-map]').forEach(s=>{if(s.value!=='auto')mapping[s.dataset.map]=Number(s.value)})
     read(data,pdf,source,{...options,mapping,flipSigns:$('flipSigns').checked,_lines:rawLines})
    }
    $('accept').onclick=()=>{
