@@ -387,12 +387,23 @@ export function setup(render,activate,hooks={}){
    const rawLines=pdf?(options._lines||await pdfLines(data,reason=>id===serial&&box.isConnected?askPassword(reason,id):'')):data.split(/\r?\n/)
    const result=parseLines(rawLines,pdf,options)
    if(id!==serial||!box.isConnected)return
-   const {rows:rawRows,miss,headers=[],detectedFormat='',balanceCheck=null}=result
+   const {rows:rawRows,miss,headers=[],detectedFormat='',detectedBank='',detectedAccountType='',suggestedNickname='',balanceCheck=null,statementCheck=null}=result
    if(!rawRows.length&&(pdf||!headers.length))throw Error('No supported transactions found. Try the CSV template.')
    if(rawRows.length>2500)throw Error('Please split the file into batches of up to 2,500 rows.')
-   const ruled=rawRows.map(t=>{const r=lookupMerchantRule(t.merchant);return importAccount(r?{...t,category:r,savedRule:true}:t,t.account?'':$('bankName').value.trim(),t.type?'':$('bankKind').value)})
+   const autoBank=detectedBank||detectBankHint(options.fileName||'')
+   const autoType=detectedAccountType||'Savings'
+   const autoNick=suggestedNickname||(autoBank?`${autoBank} ${autoType}`:(autoType==='Credit card'?'Credit card':''))
+   // Auto-fill Account nickname & Account type from detected bank/card statement unless user edited them
+   if(source!=='Sample CSV'&&!options._userEditedAccount){
+    if($('bankKind')&&autoType)$('bankKind').value=autoType
+    if($('bankName')&&!$('bankName').value.trim()&&autoNick)$('bankName').value=autoNick
+   }
+   const resolvedName=$('bankName')?.value.trim()||autoNick||''
+   const resolvedType=$('bankKind')?.value||autoType||'Savings'
+   const ruled=rawRows.map(t=>{const r=lookupMerchantRule(t.merchant);return importAccount({...t,...(autoBank?{bank:autoBank}:{}),...(r?{category:r,savedRule:true}:{})},t.account?'':resolvedName,t.type?'':resolvedType)})
    const {rows,duplicateCount}=markAlreadyImported(ruled,imports)
    const balHtml=balanceCheck?(balanceCheck.mismatches===0?`<span class="balOk">Balance check: ${balanceCheck.matched}/${balanceCheck.checked} rows match</span>`:`<span class="balWarn">Balance check: ${balanceCheck.mismatches} of ${balanceCheck.checked} rows differ — verify order &amp; signs</span>`):''
+   const stmtCheckHtml=statementCheck?((statementCheck.debitMatch===false||statementCheck.creditMatch===false)?`<span class="balWarn">Statement check: ${safe(statementCheck.warnings.join(' '))}</span>`:`<span class="balOk">Statement check passed${statementCheck.reportedDebits!==null?' · Debits '+money(statementCheck.parsedDebits):''}${statementCheck.reportedCredits!==null?' · Credits '+money(statementCheck.parsedCredits):''}${statementCheck.totalDue!==null?' · Due '+money(statementCheck.totalDue):''}</span>`):''
    const colOpts=(sel='')=>'<option value="auto">Auto-detect</option><option value="-1" '+(String(sel)==='-1'?'selected':'')+'>None</option>'+headers.map((h,i)=>`<option value="${i}" ${String(i)===String(sel)?'selected':''}>${safe(h)}</option>`).join('')
    const curMap=options.mapping||{}
    const mapperHtml=!pdf&&headers.length?`<details class="mapBox" ${rows.length?'':'open'}><summary>Adjust CSV columns (optional)</summary><div class="mapGrid">
@@ -406,7 +417,7 @@ export function setup(render,activate,hooks={}){
     <label>Balance<select data-map="balance">${colOpts(curMap.balance)}</select></label>
    </div><button type="button" id="applyMap">Re-read with mapping</button></details>`:''
    box.innerHTML=`<h3>${source} · ${rows.length} recognised</h3>
-   <div class="importMeta">${detectedFormat?`<span class="formatBadge">${safe(detectedFormat)}</span>`:''}${balHtml}${duplicateCount?`<span class="dupBadge">${duplicateCount} already imported · unchecked</span>`:''}</div>
+   <div class="importMeta">${detectedFormat?`<span class="formatBadge">${safe(detectedFormat)}</span>`:''}${autoType&&source!=='Sample CSV'?`<span class="formatBadge">${safe(autoType)}</span>`:''}${balHtml}${stmtCheckHtml}${duplicateCount?`<span class="dupBadge">${duplicateCount} already imported · unchecked</span>`:''}</div>
    <p>Check amounts, direction and suggested categories. Uncheck incorrect entries. Missing categories use saved rules first, then a local Indian merchant classifier.</p>
    <label class="flipRow"><input type="checkbox" id="flipSigns" ${options.flipSigns?'checked':''}> Flip debit/credit signs (for inverted credit card exports)</label>
    ${mapperHtml}
@@ -417,8 +428,8 @@ export function setup(render,activate,hooks={}){
    const updateSums=()=>{const a=chosen();$('sums').textContent=a.length+' selected · '+['debit','credit'].map(d=>d+' '+money(a.reduce((n,r)=>n+(r.direction===d?r.amount:0),0))).join(' · ');$('accept').disabled=!a.length}
    box.onchange=e=>{if(e.target.matches('input[data-row-idx]'))updateSums()}
    updateSums()
-   for(const field of [$('bankName'),$('bankKind')])field.onchange=()=>read(data,pdf,source,{...options,_lines:rawLines})
-   $('flipSigns').onchange=e=>read(data,pdf,source,{...options,flipSigns:e.target.checked,_lines:rawLines})
+   for(const field of [$('bankName'),$('bankKind')])field.onchange=()=>read(data,pdf,source,{...options,_userEditedAccount:true,_lines:rawLines})
+   $('flipSigns').onchange=e=>read(data,pdf,source,{...options,_userEditedAccount:true,flipSigns:e.target.checked,_lines:rawLines})
    if($('applyMap'))$('applyMap').onclick=()=>{
     const mapping={}
     box.querySelectorAll('[data-map]').forEach(s=>{if(s.value!=='auto')mapping[s.dataset.map]=Number(s.value)})

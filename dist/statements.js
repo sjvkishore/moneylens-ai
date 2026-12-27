@@ -96,6 +96,97 @@ function detectBankFormat(rawHeaders,preamble,pdf,isCard){
   return 'Generic CSV'
 }
 
+const CREDIT_HINT_RE=/\b(payment\s+received|online\s+payment|upi\s+payment\s+received|neft\s+payment|refund|cashback|reversal|credit\s+note)\b/i
+const BARE_UTR_RE=/^\d{9,20}$/
+
+function parsePdfAmountTail(rest,isCard){
+  const amtTok=`(?:₹|INR|Rs\\.?)?\\s*(\\(?[+-]?[\\d,]+(?:\\.\\d{1,2})?\\)?)`
+  const dirTok=`(dr|cr|debit|credit)`
+  let merchant='',amount=NaN,dir='',balance=undefined,reference=''
+
+  // Case A: <merchant> <amount> <Dr|Cr> <balance> [Dr|Cr]
+  let m=rest.match(new RegExp(`^(.+?)\\s+${amtTok}\\s*${dirTok}\\s+${amtTok}\\s*${dirTok}?$`,'i'))
+  if(m){
+    const p=parseAmountCell(m[2]+' '+m[3]),b=parseAmountCell(m[4]+(m[5]?' '+m[5]:''))
+    if(!p.empty&&Number.isFinite(p.value)&&Number.isFinite(b.value)){
+      merchant=m[1];amount=Math.abs(p.value);dir=p.dir
+      balance=b.dir==='dr'?-Math.abs(b.value):b.value
+    }
+  }
+  // Case B: <merchant> <amount> <Dr|Cr> (right-anchored — prevents 12-digit UPI UTR before amount from matching!)
+  if(!Number.isFinite(amount)){
+    m=rest.match(new RegExp(`^(.+?)\\s+${amtTok}\\s*${dirTok}$`,'i'))
+    if(m){
+      const p=parseAmountCell(m[2]+' '+m[3])
+      if(!p.empty&&Number.isFinite(p.value)){merchant=m[1];amount=Math.abs(p.value);dir=p.dir}
+    }
+  }
+  // Case C: <merchant> <Dr|Cr> <amount>
+  if(!Number.isFinite(amount)){
+    m=rest.match(new RegExp(`^(.+?)\\s+${dirTok}\\s+${amtTok}$`,'i'))
+    if(m){
+      const p=parseAmountCell(m[2]+' '+m[3])
+      if(!p.empty&&Number.isFinite(p.value)){merchant=m[1];amount=Math.abs(p.value);dir=p.dir}
+    }
+  }
+  // Case D: <merchant> <+|-amount>
+  if(!Number.isFinite(amount)){
+    m=rest.match(/^(.+?)\s+(?:₹|INR|Rs\.?)?\s*([+-][\d,]+(?:\.\d{1,2})?)$/i)
+    if(m){
+      const p=parseAmountCell(m[2])
+      if(!p.empty&&Number.isFinite(p.value)){merchant=m[1];amount=Math.abs(p.value);dir=p.value<0?'dr':'cr'}
+    }
+  }
+  // Case E: Credit-card PDF line with trailing decimal/comma amount (never a bare 9+ digit UTR!)
+  if(!Number.isFinite(amount)&&isCard){
+    m=rest.match(/^(.+?)\s+(?:₹|INR|Rs\.?)?\s*([\d,]+\.\d{1,2}|\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?)$/i)
+    if(m&&!BARE_UTR_RE.test(m[2].replace(/[,\s]/g,''))){
+      const p=parseAmountCell(m[2])
+      if(!p.empty&&Number.isFinite(p.value)){
+        merchant=m[1];amount=Math.abs(p.value)
+        dir=CREDIT_HINT_RE.test(merchant)?'cr':'dr'
+      }
+    }
+  }
+  if(!Number.isFinite(amount))return null
+  // Guard: reject unformatted 9+ digit integer without Cr/Dr/balance (almost always a UPI UTR/RRN)
+  merchant=merchant.trim()
+  // Extract trailing UPI/RRN/reference number (e.g., "UPI PAYMENT RECEIVED - 334943762184")
+  const refMatch=merchant.match(/^(.*?)\s*[-–/]*\s*\b(\d{10,20})\b\s*$/)
+  if(refMatch&&refMatch[1].trim()){
+    merchant=refMatch[1].trim().replace(/[\s\-–]+$/,'').trim()
+    reference=refMatch[2]
+  }
+  return {merchant:merchant||'Transaction',amount,dir,balance,reference}
+}
+
+function extractStatementSummary(lines,rows){
+  const grab=re=>{
+    for(const raw of lines||[]){
+      const line=String(raw||'').trim()
+      const m=line.match(re)
+      if(m){
+        const p=parseAmountCell(m[1]+(m[2]?' '+m[2]:''))
+        if(Number.isFinite(p.value))return Math.abs(p.value)
+      }
+    }
+    return null
+  }
+  const totalDue=grab(/(?:total\s+(?:payment|amount)\s+due|total\s+dues?)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
+  const reportedDebits=grab(/(?:total\s+purchases?(?:\s*\/\s*debits?)?|purchases?\s*[,/&]\s*(?:debits?|cash\s*adv\.?|charges?)|new\s+purchases?)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
+  const reportedCredits=grab(/(?:total\s+payments?(?:\s*\/\s*credits?)?|payments?\s*[,/&]\s*credits?)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
+  const parsedDebits=Math.round((rows||[]).filter(r=>r.direction==='debit').reduce((s,r)=>s+r.amount,0)*100)/100
+  const parsedCredits=Math.round((rows||[]).filter(r=>r.direction==='credit').reduce((s,r)=>s+r.amount,0)*100)/100
+  if(totalDue===null&&reportedDebits===null&&reportedCredits===null)return null
+  const near=(a,b)=>Math.abs(a-b)<=1
+  const debitMatch=reportedDebits!==null?near(parsedDebits,reportedDebits):null
+  const creditMatch=reportedCredits!==null?near(parsedCredits,reportedCredits):null
+  const warnings=[]
+  if(debitMatch===false)warnings.push(`Parsed debits (₹${parsedDebits.toLocaleString('en-IN')}) differ from statement debits (₹${reportedDebits.toLocaleString('en-IN')}).`)
+  if(creditMatch===false)warnings.push(`Parsed credits (₹${parsedCredits.toLocaleString('en-IN')}) differ from statement credits (₹${reportedCredits.toLocaleString('en-IN')}).`)
+  return {totalDue,reportedDebits,reportedCredits,parsedDebits,parsedCredits,debitMatch,creditMatch,warnings}
+}
+
 // Inspect CSV lines to find the header row (skipping HDFC/SBI/ICICI metadata preamble rows).
 export function detectHeaders(lines){
   const cleaned=(lines||[]).map(l=>String(l||'').replace(/^\uFEFF/,'').trim()).filter(Boolean)
@@ -154,6 +245,8 @@ export function parseLines(lines,pdf=false,options={}){
   const map=options.mapping||null
   let header=null,sep=',',rawHeaders=[],preamble=[],detectedFormat='',startIndex=0
 
+  const headSample=(lines||[]).slice(0,40).join(' ')
+  const isCardPdf=pdf&&/credit\s*card|card\s+statement|total\s+(?:amount|payment)\s+due|payment\s+due\s+date/i.test(headSample)
   if(!pdf){
     const detected=detectHeaders(lines)
     if(detected){
@@ -167,8 +260,11 @@ export function parseLines(lines,pdf=false,options={}){
       detectedFormat='Custom CSV';startIndex=1
     }
   }else{
-    detectedFormat=detectBankFormat([],lines.slice(0,12),true,/credit\s*card|card\s+statement|total\s+amount\s+due/i.test(lines.slice(0,25).join(' ')))
+    detectedFormat=detectBankFormat([],lines.slice(0,30),true,isCardPdf)
   }
+  const detectedAccountType=(isCardPdf||/credit\s*card/i.test(detectedFormat)||/credit\s*card/i.test(headSample))?'Credit card':'Savings'
+  const specificBank=['HDFC Bank','ICICI Bank','SBI','Axis Bank','Kotak Mahindra Bank'].includes(detectedFormat)?detectedFormat:''
+  const suggestedNickname=specificBank?`${specificBank} ${detectedAccountType}`:(detectedAccountType==='Credit card'?'Credit card':'')
 
   const nonEmpty=(lines||[]).map(l=>String(l||'').replace(/^\uFEFF/,'').trim()).filter(Boolean)
   const iterLines=pdf?nonEmpty:nonEmpty.slice(startIndex)
@@ -209,24 +305,14 @@ export function parseLines(lines,pdf=false,options={}){
       if(d2&&dateOf(d2[1]))rest=d2[2].trim()
       const tMatch=rest.match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\s+(.*)$/)
       if(tMatch){time=tMatch[1]+':'+tMatch[2];rest=tMatch[3].trim()}
-      // Match trailing amount + optional Cr/Dr + optional closing balance (+ optional Cr/Dr)
-      const amtMatch=rest.match(/^(.+?)\s+(?:(debit|credit|dr|cr)\s+)?(?:₹|INR|Rs\.?)?\s*(\(?[+-]?[\d,]+(?:\.\d{1,2})?\)?)\s*(dr|cr|debit|credit)?(?:\s+(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?)?$/i)
-      if(!amtMatch){if(/\d/.test(rest))miss.push(line);continue}
-      const parsed=parseAmountCell((amtMatch[2]?amtMatch[2]+' ':'')+amtMatch[3]+(amtMatch[4]?' '+amtMatch[4]:''))
-      if(parsed.empty||!Number.isFinite(parsed.value)){miss.push(line);continue}
-      merchant=amtMatch[1].trim()
-      amount=Math.abs(parsed.value)
-      dir=parsed.dir||(parsed.value<0?'dr':'cr')
-      if(!parsed.dir&&parsed.value>0&&!amtMatch[2]&&!amtMatch[4]&&!/^[+-]/.test(amtMatch[3].replace(/^\(/,''))){
-        // Unsigned single amount on credit card PDFs is ambiguous unless Cr/Dr/sign is present; skip noise lines quietly
-        if(/credit\s*card/i.test(detectedFormat))dir='dr'
-        else{miss.push(line);continue}
-      }
-      // Capture trailing running balance when present
-      if(amtMatch[5]){
-        const b=parseAmountCell(amtMatch[5]+(amtMatch[6]?' '+amtMatch[6]:''))
-        if(Number.isFinite(b.value))balance=b.dir==='dr'?-Math.abs(b.value):b.value
-      }
+      // Right-to-left PDF amount parsing (prevents 12-digit UPI UTR/RRN from being parsed as rupees!)
+      const parsedTail=parsePdfAmountTail(rest,isCardPdf||detectedAccountType==='Credit card')
+      if(!parsedTail){if(/\d/.test(rest))miss.push(line);continue}
+      merchant=parsedTail.merchant
+      amount=parsedTail.amount
+      dir=parsedTail.dir
+      if(parsedTail.reference)reference=parsedTail.reference
+      if(parsedTail.balance!==undefined)balance=parsedTail.balance
     }else{
       const c=cells(line,sep)
       if(!c.length||c.every(v=>!v))continue
@@ -278,7 +364,8 @@ export function parseLines(lines,pdf=false,options={}){
     })
   }
   const balanceCheck=checkRunningBalances(rows)
-  return {rows,miss,headers:rawHeaders,detectedFormat,balanceCheck}
+  const statementCheck=pdf?extractStatementSummary(nonEmpty,rows):null
+  return {rows,miss,headers:rawHeaders,detectedFormat,detectedBank:specificBank,detectedAccountType,suggestedNickname,balanceCheck,statementCheck}
 }
 
 export async function pdfLines(bytes,pass){

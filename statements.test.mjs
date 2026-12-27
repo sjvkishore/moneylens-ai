@@ -139,3 +139,39 @@ const pdfBalance=parseLines(['01/12/2026 TEST 100.00 DR 900.00','02/12/2026 TEST
 assert.equal(pdfBalance.rows[0].balance,900)
 assert.equal(pdfBalance.balanceCheck.matched,1)
 console.log('PASS review: custom headers, transaction date, PDF sign override and balance')
+
+// Regression: Axis Bank Credit Card PDF with 12-digit UPI UTR before real amount + summary check + auto-fill metadata
+const axisCardPdf = [
+  'Axis Bank Credit Card Statement',
+  'Total Payment Due: 0.00',
+  'Total Purchases / Debits: 49,000.00',
+  'Total Payments / Credits: 98,999.00',
+  '01/12/2023 ONLINE PAYMENT(HGABP09CDB0464231880) 49,999.00 Cr',
+  '03/12/2023 RAZ*BSPLGAUTAM BUDDHAIN UTILITIES 49,000.00 Dr',
+  '15/12/2023 UPI PAYMENT RECEIVED - 334943762184 25,000.00 Cr',
+  '15/12/2023 UPI PAYMENT RECEIVED - 334943738111 24,000.00 Cr'
+]
+const axisRes = parseLines(axisCardPdf, true)
+assert.equal(axisRes.detectedBank, 'Axis Bank')
+assert.equal(axisRes.detectedAccountType, 'Credit card')
+assert.equal(axisRes.suggestedNickname, 'Axis Bank Credit card')
+assert.equal(axisRes.rows.length, 4)
+assert.equal(axisRes.rows[2].amount, 25000)
+assert.equal(axisRes.rows[2].direction, 'credit')
+assert.equal(axisRes.rows[2].reference, '334943762184')
+assert.equal(axisRes.rows[3].amount, 24000)
+assert.equal(axisRes.rows[3].direction, 'credit')
+assert.equal(axisRes.rows[3].reference, '334943738111')
+assert.equal(axisRes.statementCheck.debitMatch, true)
+assert.equal(axisRes.statementCheck.creditMatch, true)
+assert.equal(axisRes.statementCheck.totalDue, 0)
+
+// Mismatch warning caught when parsed debits don't match statement summary
+const axisMismatch = parseLines([
+  'Axis Bank Credit Card Statement',
+  'Total Purchases / Debits: 50,000.00',
+  '03/12/2023 STORE PURCHASE 1,000.00 Dr'
+], true)
+assert.equal(axisMismatch.statementCheck.debitMatch, false)
+assert.ok(axisMismatch.statementCheck.warnings.length === 1)
+console.log('PASS axis credit card PDF: UTR extracted to ref, real amounts & Cr/Dr preserved, summary check & auto-fill verified')
