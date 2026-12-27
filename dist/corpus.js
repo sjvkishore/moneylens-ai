@@ -74,6 +74,7 @@ function chart(ds,series,selected,kind){
  return `<div class="rt-chart" aria-label="${kind}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${kind}, rupees by month"><g class="rt-label">${grid}${ds.map((d,i)=>`<text x="${x(i)}" y="${H-8}" text-anchor="middle">${short(d.m)}</text>`).join('')}</g>${sel>=0?`<line x1="${x(sel)}" x2="${x(sel)}" y1="${T}" y2="${H-B}" stroke="var(--muted)" stroke-dasharray="3 4"/>`:''}${low<0?`<line x1="${L}" x2="${W-R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/>`:''}${paths}</svg></div>`
 }
 let selected='',context='',range=12,review='balance',reduction=10,share=50,priority='none'
+export function resetCorpus(){selected='';context='';range=12;review='balance';reduction=10;share=50;priority='none'}
 const priorities={none:'Choose a priority',emergency:'Emergency fund',debt:'Debt reduction',goal:'Goal corpus'}
 export function idealHistory(data,reducePercent,allocatePercent){
  let extra=0,allocated=0
