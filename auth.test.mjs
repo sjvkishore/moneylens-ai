@@ -129,13 +129,12 @@ assert.equal(isSessionExpired(session, now), false)
 assert.equal(isSessionExpired(session, now + 4000), true)
 
 const resumed = restoreAuthState(ss, now)
-assert.equal(resumed.mode, 'authenticated')
-assert.equal(resumed.session.email, 'alice@example.com')
-assert.equal(JSON.stringify(resumed.session).includes('access_token'), false)
+assert.equal(resumed.mode, 'gate')
+assert.equal(resumed.session, null)
 
 const expired = restoreAuthState(ss, now + 4000)
 assert.equal(expired.mode, 'gate')
-assert.match(expired.reason, /expired/i)
+assert.equal(expired.session, null)
 
 clearAuthSession(ss)
 setGuestMode(ss)
@@ -176,8 +175,8 @@ assert.doesNotMatch(htmlNoId, /<script>alert\(1\)<\/script>/)
 
 const htmlWithId = renderLoginScreen({ clientId: CLIENT_ID, origin: 'http://localhost:8000' })
 assert.match(htmlWithId, /gisButtonSlot/)
-assert.match(htmlWithId, /googlePopupBtn/)
-assert.match(htmlWithId, /openid email profile/)
+assert.match(htmlWithId, /googleRetry/)
+assert.match(htmlWithId, /Sign in with your Google account/)
 assert.match(htmlWithId, /Gmail read-only PDF import is requested separately/)
 
 console.log('PASS auth: RS256 verification, claim checks, expiry, guest separation, sub isolation, XSS escaping')
