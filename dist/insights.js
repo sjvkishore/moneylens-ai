@@ -14,13 +14,21 @@ export function normalizeMerchant(name) {
     .slice(0, 60)
 }
 
+export function importAccount(row, name = '', type = '', fallback = 'Main account') {
+  const account = String(name || row.account || fallback).trim() || 'Main account'
+  const rawType = type || row.type || 'Savings'
+  const accountType = /credit.card|card/i.test(rawType) ? 'credit_card' : 'savings'
+  return { ...row, account, type: accountType, accountId: accountType + '-' + account }
+}
+
 export function rowFingerprint(t) {
   const date = String(t?.date || '').trim()
   const merch = String(t?.merchant || '').toLowerCase().replace(/\s+/g, ' ').trim()
   const amt = Math.round((Number(t?.amount) || 0) * 100)
   const dir = String(t?.direction || '').toLowerCase().trim()
   const ref = String(t?.reference || '').trim().toLowerCase()
-  return `${date}|${merch}|${amt}|${dir}|${ref}`
+  const account = String(t?.accountId || t?.account || "").trim().toLowerCase()
+  return JSON.stringify([account,date,merch,amt,dir,ref])
 }
 
 // Re-import duplicate guard across separate batches (does NOT touch same-batch duplicates like D4).
@@ -50,17 +58,20 @@ export function markAlreadyImported(incoming, existing) {
 export function detectRecurring(all) {
   const groups = new Map()
   for (const t of all || []) {
-    if (t.kind !== 'spend' || t.direction !== 'debit' || !t.date) continue
+    if (!['spend','emi'].includes(t.kind) || t.direction !== 'debit' || !t.date) continue
     const key = normalizeMerchant(t.merchant) || String(t.merchant || '').toLowerCase().trim()
     if (!key || key.length < 3) continue
-    if (!groups.has(key)) groups.set(key, { key, merchant: t.merchant, category: t.category || 'Uncategorised', items: [] })
-    groups.get(key).items.push(t)
+    const groupKey = JSON.stringify([t.accountId || t.account || '', key])
+    if (!groups.has(groupKey)) groups.set(groupKey, { key, merchant: t.merchant, category: t.category || 'Uncategorised', items: [] })
+    groups.get(groupKey).items.push(t)
   }
   const found = []
   for (const g of groups.values()) {
     const months = [...new Set(g.items.map(t => t.date.slice(0, 7)))].sort()
     if (months.length < 2) continue
-    const amounts = g.items.map(t => Number(t.amount) || 0).filter(n => n > 0)
+    const byMonth = new Map()
+    for (const t of g.items) byMonth.set(t.date.slice(0,7), (byMonth.get(t.date.slice(0,7)) || 0) + Math.max(0,Number(t.amount)||0))
+    const amounts = [...byMonth.values()].filter(n => n > 0)
     if (!amounts.length) continue
     const avg = amounts.reduce((a, b) => a + b, 0) / amounts.length
     const maxDev = Math.max(...amounts.map(n => Math.abs(n - avg) / (avg || 1)))
@@ -97,17 +108,17 @@ export function renderRecurringCard(all, rupees) {
     <div class="bar"><div><h2>Recurring bills &amp; subscriptions</h2><small>${items.length} detected across 2+ months · deterministic local rule</small></div><b class="recTotal">${rupees(totalMonthly)}<small>/mo est.</small></b></div>
     <div class="recList">${shown.map(r => `<div class="recRow"><div><b>${escHtml(r.merchant)}</b><small>${escHtml(r.cadence)} · ${r.monthsCount} months · ${escHtml(r.category)} · Last ${escHtml(r.lastDate)}</small></div><b>${rupees(r.avgAmount)}</b></div>`).join('')}</div>
     ${items.length > 8 ? `<small>Showing top 8 of ${items.length} recurring items.</small>` : ''}
-    <small>Detected locally from repeated debits with similar amounts (±15%). Verify against your active mandates or autopay list.</small>
+    <small>Estimated from monthly totals of repeated debits with similar spending (±15%). Verify against your active mandates or autopay list.</small>
   </article>`
 }
 
 // Per-account merchant category rule memory (isolated by Google `sub` vs guest mode).
-let rules = {}
+let rules = Object.create(null)
 let ruleMode = 'gate'
 let ruleSub = ''
 
 export function resetMerchantRules() {
-  rules = {}
+  rules = Object.create(null)
   ruleMode = 'gate'
   ruleSub = ''
 }
@@ -115,18 +126,18 @@ export function resetMerchantRules() {
 export function loadMerchantRules(mode, sub = '', store = null) {
   ruleMode = mode
   ruleSub = mode === 'authenticated' ? String(sub || '') : ''
-  rules = {}
+  rules = Object.create(null)
   try {
     if (mode === 'authenticated' && ruleSub) {
       const saved = loadAccountJson(ruleSub, RULE_SUFFIX, store)
-      if (saved && typeof saved === 'object' && !Array.isArray(saved)) rules = { ...saved }
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) rules = Object.assign(Object.create(null), saved)
     } else if (mode === 'guest') {
       const ls = store || globalThis.localStorage
       const raw = ls?.getItem(GUEST_RULES_KEY)
       const saved = raw ? JSON.parse(raw) : null
-      if (saved && typeof saved === 'object' && !Array.isArray(saved)) rules = { ...saved }
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) rules = Object.assign(Object.create(null), saved)
     }
-  } catch { rules = {} }
+  } catch { rules = Object.create(null) }
   return { ...rules }
 }
 
@@ -171,7 +182,7 @@ export function deleteMerchantRule(key, store = null) {
 // Formula-injection safe RFC 4180 CSV export of reconciled transactions.
 export function csvSafeCell(value) {
   let s = String(value ?? '')
-  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s
+  if (/^[\t\r\n]|^[\s\uFEFF]*[=+\-@]/.test(s)) s = "'" + s
   return /[",\r\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s
 }
 
