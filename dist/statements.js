@@ -129,7 +129,7 @@ function extractTime(str){
 
 function checkRunningBalances(rows){
   const withBal=rows.filter(r=>typeof r.balance==='number'&&Number.isFinite(r.balance))
-  if(withBal.length<2)return null
+  if(withBal.length<2||withBal.length!==rows.length)return null
   let checked=0,mismatches=0
   // Detect ascending vs descending chronological order by comparing endpoints
   const checkSeq=seq=>{
@@ -156,10 +156,16 @@ export function parseLines(lines,pdf=false,options={}){
 
   if(!pdf){
     const detected=detectHeaders(lines)
-    if(!detected)throw Error('Missing Date column. Try Adjust CSV columns or check the CSV template.')
-    header=detected.norm;rawHeaders=detected.headers;sep=detected.sep;preamble=detected.preamble
-    detectedFormat=detectBankFormat(rawHeaders,preamble,false,false)
-    startIndex=detected.index+1
+    if(detected){
+      header=detected.norm;rawHeaders=detected.headers;sep=detected.sep;preamble=detected.preamble
+      detectedFormat=detectBankFormat(rawHeaders,preamble,false,false)
+      startIndex=detected.index+1
+    }else{
+      const first=(lines||[]).map(l=>String(l||'').replace(/^\uFEFF/,'').trim()).find(Boolean)||''
+      sep=detectSep(first);rawHeaders=cells(first,sep);header=rawHeaders.map(normHeader)
+      if(rawHeaders.length<3)throw Error('Missing CSV headers. Check the CSV template.')
+      detectedFormat='Custom CSV';startIndex=1
+    }
   }else{
     detectedFormat=detectBankFormat([],lines.slice(0,12),true,/credit\s*card|card\s+statement|total\s+amount\s+due/i.test(lines.slice(0,25).join(' ')))
   }
@@ -176,7 +182,7 @@ export function parseLines(lines,pdf=false,options={}){
     return header.findIndex(v=>re.test(v))
   }
 
-  const idxDate=pdf?-1:colIndex('date',DATE_HEADER_RE)
+  const idxDate=pdf?-1:colIndex('date',header.some(v=>DATE_HEADER_RE.test(v)&&!/^valued(?:ate|t)$/.test(v))?/^(date|transactiondate|txndate|trandate|transdate|postingdate|txndatetime|dateoftransaction|bookingdate)$/:DATE_HEADER_RE)
   const idxDesc=pdf?-1:colIndex('merchant',DESC_HEADER_RE)
   const idxCat=pdf?-1:colIndex('category',/^category$/)
   const idxRef=pdf?-1:colIndex('reference',REF_HEADER_RE)
@@ -204,23 +210,22 @@ export function parseLines(lines,pdf=false,options={}){
       const tMatch=rest.match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\s+(.*)$/)
       if(tMatch){time=tMatch[1]+':'+tMatch[2];rest=tMatch[3].trim()}
       // Match trailing amount + optional Cr/Dr + optional closing balance (+ optional Cr/Dr)
-      const amtMatch=rest.match(/^(.+?)\s+(?:(debit|credit|dr|cr)\s+)?(?:₹|INR|Rs\.?)?\s*(\(?[+-]?[\d,]+(?:\.\d{1,2})?\)?)\s*(dr|cr|debit|credit)?(?:\s+(?:₹|INR|Rs\.?)?\s*[\d,]+(?:\.\d{1,2})?\s*(?:dr|cr)?)?$/i)
+      const amtMatch=rest.match(/^(.+?)\s+(?:(debit|credit|dr|cr)\s+)?(?:₹|INR|Rs\.?)?\s*(\(?[+-]?[\d,]+(?:\.\d{1,2})?\)?)\s*(dr|cr|debit|credit)?(?:\s+(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?)?$/i)
       if(!amtMatch){if(/\d/.test(rest))miss.push(line);continue}
       const parsed=parseAmountCell((amtMatch[2]?amtMatch[2]+' ':'')+amtMatch[3]+(amtMatch[4]?' '+amtMatch[4]:''))
       if(parsed.empty||!Number.isFinite(parsed.value)){miss.push(line);continue}
       merchant=amtMatch[1].trim()
       amount=Math.abs(parsed.value)
-      dir=parsed.dir||(parsed.value<0?'dr':(flipSigns?'dr':'cr'))
+      dir=parsed.dir||(parsed.value<0?'dr':'cr')
       if(!parsed.dir&&parsed.value>0&&!amtMatch[2]&&!amtMatch[4]&&!/^[+-]/.test(amtMatch[3].replace(/^\(/,''))){
         // Unsigned single amount on credit card PDFs is ambiguous unless Cr/Dr/sign is present; skip noise lines quietly
         if(/credit\s*card/i.test(detectedFormat))dir='dr'
         else{miss.push(line);continue}
       }
       // Capture trailing running balance when present
-      const balTail=rest.match(/\s+(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?$/i)
-      if(balTail&&amtMatch[0]!==rest&&balTail[1]){
-        const b=parseAmountCell(balTail[1])
-        if(!b.empty&&Number.isFinite(b.value))balance=b.value
+      if(amtMatch[5]){
+        const b=parseAmountCell(amtMatch[5]+(amtMatch[6]?' '+amtMatch[6]:''))
+        if(Number.isFinite(b.value))balance=b.dir==='dr'?-Math.abs(b.value):b.value
       }
     }else{
       const c=cells(line,sep)
@@ -237,7 +242,7 @@ export function parseLines(lines,pdf=false,options={}){
       const rawBal=at(idxBal)
       if(rawBal){
         const b=parseAmountCell(rawBal)
-        if(!b.empty&&Number.isFinite(b.value))balance=b.dir==='dr'?-Math.abs(b.value):Math.abs(b.value)
+        if(Number.isFinite(b.value)&&!/^(-|--|nil|n\/a|na)$/i.test(rawBal))balance=b.dir==='dr'?-Math.abs(b.value):b.dir==='cr'?Math.abs(b.value):b.value
       }
       const debitRaw=at(idxDebit),creditRaw=at(idxCredit)
       if(idxDebit>=0||idxCredit>=0){
