@@ -1,4 +1,4 @@
-import {planner,changePlanner,goalFacts,resetPlanner} from './goal-planner.js'
+import {planner,changePlanner,goalFacts,resetPlanner,goalEntries} from './goal-planner.js'
 import {sortBudgetRows,exhaustedBudgets,budgetProgress} from './budget-display.js'
 import {corpus,selectCorpus,resetCorpus} from './corpus.js'
 import {labels,presets,highlights,tilesFor} from './profiles.js'
@@ -9,6 +9,7 @@ import {setup,personal,preferences,switchRole,savedGoals,setAuthContext,resetPer
 import {journey,changePlan,resetJourney} from "./journey.js"
 import {compareSpend,comparisonText} from './comparison.js'
 import {renderRecurringCard,loadMerchantRules,saveMerchantRule,resetMerchantRules,listMerchantRules,deleteMerchantRule,buildReconciledCsv} from './insights.js'
+import {estimateIncomeContext,suggestScaledLimits,analyzeCashflowImpact,renderAdaptiveCard} from './adaptive.js'
 import {clientId as googleClientId,configure as configureGoogle,clearGoogle,renderGoogleSignInButton,signOutGoogle,disconnectGmail,gmailStatus} from './google.js'
 import {restoreAuthState,saveAuthSession,clearAuthSession,setGuestMode,isSessionExpired,remainingMinutes,renderLoginScreen,loadAccountJson,saveAccountJson,escHtml} from './auth.js'
 let compareMonths=1
@@ -34,7 +35,7 @@ const rupees=n=>'₹'+Number(n.toFixed(2)).toLocaleString('en-IN',{maximumFracti
 const label=m=>new Date(m+'-01T12:00').toLocaleDateString('en-IN',{month:'long',year:'numeric'})
 const offline=document.body.hasAttribute('data-offline')
 const storage='moneylens-demo-v3'
-let gateVersion=0,authMode='gate',authSession=null,expiryTimer=null,welcomeMsg='',authBusy=false,authNotice='',authError=''
+let gateVersion=0,authMode='gate',authSession=null,expiryTimer=null,welcomeMsg='',authBusy=false,authNotice='',authError='',incomeOverride=null
 let overrides={}
 let demo=true, rows=DEMO_ALERTS, accounts=DEMO_ACCOUNTS, month='2026-12', view='Overview', filter='', search='', narrative='', busy=false, saved=true
 let all=[],matches=[],current=[],summary,revision=0
@@ -302,6 +303,14 @@ function combinedFamily(){
  return finances(classify(family,perRole.Family?.assignments||{},'Family'),month,accounts,'Family',demo,perRole.Family?.plan)
 }
 function plannerInput(){return {all,accounts,month,role,demo,personal:savedGoals(),book,screen:view}}
+function adaptiveSection(context){
+  const actualIncome=funds?.total||0
+  const incomeCtx=estimateIncomeContext({all,current,accounts,actualIncome,actualSpending:summary.actualSpending,incomeOverride})
+  const scaling=suggestScaledLimits({labels:labels(role),used:funds.used,incomeMid:incomeCtx.mid,spending:summary.actualSpending})
+  const activeGoals=savedGoals().length?savedGoals():goalEntries(plannerInput())
+  const impact=analyzeCashflowImpact({incomeCtx,actualSpending:summary.actualSpending,goals:activeGoals,month})
+  return renderAdaptiveCard({incomeCtx,scaling,impact,incomeOverride,showScaleBtn:!demo||!funds.cap||context==='spending',context})
+}
 function overview(months){
   const s=summary
   const prev=months[months.indexOf(month)+1]
@@ -322,6 +331,7 @@ function overview(months){
     '<article class="homeBudget"><div class="bar"><h2>'+esc(({'Student':'Campus budget','Self-employed':'Operating costs','Retired':'Living expenses'})[role]||'Household budget')+'</h2><button data-view="Spending">View breakdown</button></div><div class="hline"><b>'+rupees(funds.spent)+' spent</b><span>'+(funds.cap?rupees(funds.cap)+' limit':'No limit set')+'</span></div>'+(funds.cap?'<div class="hbar" '+budgetProgress('Overall budget',funds.spent,funds.cap)+'><i style="width:'+Math.max(0,Math.min(100,100*funds.spent/funds.cap))+'%;background:'+(funds.spent>=funds.cap?'#ee9170':'var(--accent)')+'"></i></div><b class="'+(funds.spent>=funds.cap?'budgetBad':'green')+'">'+(funds.spent>=funds.cap?'Budget Exhausted'+(funds.spent>funds.cap?' · '+rupees(funds.spent-funds.cap)+' over':''):rupees(funds.cap-funds.spent)+' left')+'</b>':'')+'</article>'+
     '<div class="homeActions"><button data-view="Spending">Spending & budgets</button><button data-view="Goals">Goal journeys</button><button data-view="Family">Family & support</button></div>'+
     (role==='Salaried'&&demo?salaryPanel(cashReport(all,accounts,month,cycle),cycle,rupees,esc):role==='Self-employed'?highlights(role,funds,month,all):role==='Retired'?'<article><div class="bar"><h2>Retirement savings</h2><button data-view="Family">View savings & family support</button></div><p>Track recorded withdrawals and support for children or grandchildren.</p></article>':'')+
+    (!demo?adaptiveSection('overview'):'')+
     planner(plannerInput())+corpus(all,accounts,month,role,demo)+localBrief()
 
 }
@@ -358,7 +368,7 @@ function render(){
  const family=()=>['Family','Retired'].includes(role)?(role==='Family'?'<article><h2>Combined family finances</h2><div class="roleLead">'+tilesFor(role,funds,summary.actualSpending).map(([name,value])=>'<div><span>'+esc(name)+'</span><b>'+rupees(value)+'</b></div>').join('')+'</div></article>':'<div class="homeActions"><button data-view="BudgetSettings">Set limits & starting corpus</button></div>')+circle(funds,role,month,book,preferences(),demo,combinedFamily()):'<article><h2>Family overview</h2><p>Choose Family in your financial profile to see consolidated member tracking and shared goals.</p><button id="familySwitch">Open family profile</button></article>'
  const sources=()=>{const rs=listMerchantRules();return '<article class="sources"><div><h2>Alert sources &amp; export</h2><p>'+esc([...new Set(current.map(t=>t.source))].join(' · '))+'</p><div class="actions"><button data-pane="import">Add statement</button><button type="button" id="exportCsv">Export reconciled CSV</button></div>'+(rs.length?'<div class="ruleList"><small>Saved merchant rules ('+rs.length+')</small>'+rs.map(r=>'<span class="ruleChip">'+esc(r.merchant)+' → '+esc(r.category)+' <button type="button" data-del-rule="'+esc(r.merchant)+'" aria-label="Remove rule">×</button></span>').join('')+'</div>':'')+'</div><div><h2>Merchant classifier</h2><div class="samples"><button data-example="UPI SWIGGY BLR">Swiggy</button><button data-example="POS MYNTRA">Myntra</button></div><input id="merchant" aria-label="Merchant description" placeholder="Try UPI SWIGGY BLR"><p id="prediction" aria-live="polite"></p></div></article>'}
  const ledgerView=()=>'<article>'+(drill?'<button id="clear">'+esc(drill.name)+' ×</button>':'')+txFilters()+'<div class="actions"><input id="search" aria-label="Search" placeholder="Search alerts" value="'+esc(search)+'"><select id="filter" aria-label="Type"><option value="">All types</option>'+Object.entries(KIND_LABEL).map(([k,v])=>'<option value="'+k+'" '+(k===filter?'selected':'')+'>'+v+'</option>').join('')+'</select><button type="button" id="exportCsv">Export CSV</button></div><div id="ledger">'+ledger()+'</div></article>'
- const content=view==='Overview'?overview(months):view==='Spending'?allocation()+trend(prev)+renderRecurringCard(all,rupees)+(role==='Student'?highlights(role,funds,month,all):'')+lens(prev)+waterfall().replace('<article','<article id="breakdown"'):view==='Goals'?(demo&&role==='Salaried'?journey(cashReport(all,accounts,month,false),month,rupees):'')+planner(plannerInput())+(role!=='Family'&&(!demo||savedGoals().length)?personal(demo,funds.spent,month,'Goals'):''):view==='Family'?family():view==='Profile'?personal(demo,funds.spent,month,'Profile')+sources()+'<article><button id="reset">Reset edits</button>'+(undo?'<button id="undo">Undo last match</button>':'')+'</article>':view==='BudgetSettings'?'<button data-view="Spending">Back to spending</button>'+settings():view==='Year'?yearView():view==='Review'?review():ledgerView()
+ const content=view==='Overview'?overview(months):view==='Spending'?allocation()+(!demo?adaptiveSection('spending'):'')+trend(prev)+renderRecurringCard(all,rupees)+(role==='Student'?highlights(role,funds,month,all):'')+lens(prev)+waterfall().replace('<article','<article id="breakdown"'):view==='Goals'?(demo&&role==='Salaried'?journey(cashReport(all,accounts,month,false),month,rupees):'')+planner(plannerInput())+adaptiveSection('goals')+(role!=='Family'&&(!demo||savedGoals().length)?personal(demo,funds.spent,month,'Goals'):''):view==='Family'?family():view==='Profile'?personal(demo,funds.spent,month,'Profile')+sources()+'<article><button id="reset">Reset edits</button>'+(undo?'<button id="undo">Undo last match</button>':'')+'</article>':view==='BudgetSettings'?'<button data-view="Spending">Back to spending</button>'+settings():view==='Year'?yearView():view==='Review'?review():ledgerView()
  let headingTag=demo?'SYNTHETIC DEMO':isSample?'SYNTHETIC · SAMPLE CSV':'LOCAL STATEMENTS'
  if(authMode==='guest')headingTag='GUEST · '+headingTag+(demo?' (UNAUTHENTICATED)':'')
  const welcomeBar=welcomeMsg&&authMode==='authenticated'?`<div class="welcomeBanner" role="status"><span>${esc(welcomeMsg)}</span><button type="button" id="dismissWelcome" class="authLinkBtn">Dismiss</button></div>`:''
@@ -471,6 +481,18 @@ $('screen').onclick=async e=>{
    document.querySelector(d.cmonth?'[data-cmonth][aria-pressed=true]':'[data-cfocus][aria-pressed=true]').focus({preventScroll:true})
    return
   }
+  if(button.id==='applyScaledBudgets'){
+    const incomeCtx=estimateIncomeContext({all,current,accounts,actualIncome:funds?.total||0,actualSpending:summary.actualSpending,incomeOverride})
+    const scaling=suggestScaledLimits({labels:labels(role),used:funds.used,incomeMid:incomeCtx.mid,spending:summary.actualSpending})
+    plan={...plan,limits:scaling.limits}
+    render();return
+  }
+  if(button.id==='adpApplyIncome'){
+    const val=Number($('adpIncomeInput')?.value)
+    if(Number.isFinite(val)&&val>0){incomeOverride=Math.round(val);render()}
+    return
+  }
+  if(button.id==='adpClearIncome'){incomeOverride=null;render();return}
   if(button.id==='exportCsv'){
     const csv=buildReconciledCsv(current,accounts,KIND_LABEL)
     const blob=new Blob([csv],{type:'text/csv;charset=utf-8'})
@@ -572,7 +594,7 @@ function resetAllState(){
  all=[];matches=[];current=[];summary=undefined;revision=0
  role='Salaried';plan={};assignments={};perRole={};funds=undefined;book=newBook(true)
  dimension='Category';drill=null;undo=null;budgetScope='Household';budgetSort='status';budgetOrder='default';budgetGroups=[]
- compareMonths=1;cycle=false;welcomeMsg=''
+ compareMonths=1;cycle=false;welcomeMsg='';incomeOverride=null
  resetPlanner();resetCorpus();resetJourney();resetMerchantRules()
  $('screen').replaceChildren()
 }

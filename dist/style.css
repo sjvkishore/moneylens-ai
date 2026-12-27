@@ -90,6 +90,28 @@ dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);bord
 .focusAreaItem span{display:grid;gap:2px;min-width:0}
 .focusAreaItem b{font-size:13px;overflow-wrap:anywhere}
 .focusAreaItem small{font-size:11px;color:var(--accent);margin:0}
+.adaptiveCard{margin:16px 0}
+.adaptiveCard .bar{flex-wrap:wrap}
+.adpEstBadge{display:inline-flex;padding:2px 7px;border-radius:999px;background:color-mix(in srgb,#d6a153 22%,var(--card));border:1px solid color-mix(in srgb,#d6a153 55%,transparent);color:var(--ink);font-size:10px;font-weight:800;letter-spacing:.05em}
+.adpActBadge{display:inline-flex;padding:2px 7px;border-radius:999px;background:var(--wash);color:var(--accent);font-size:10px;font-weight:800;letter-spacing:.05em}
+.adpStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+.adpStats>div{padding:12px;border-radius:12px;background:var(--shade);border:1px solid var(--line);min-width:0}
+.adpStats strong{display:block;font-size:clamp(16px,2.2vw,22px);overflow-wrap:anywhere;letter-spacing:-.02em;margin-top:2px}
+.adpStatus{padding:11px 13px;border-radius:12px;border:1px solid var(--line);background:var(--shade);margin:10px 0}
+.adpStatus.adpBad{border-color:color-mix(in srgb,#d9534f 50%,transparent);background:color-mix(in srgb,#d9534f 10%,var(--card))}
+.adpStatus.adpWarn{border-color:color-mix(in srgb,#d6a153 55%,transparent);background:color-mix(in srgb,#d6a153 12%,var(--card))}
+.adpStatus.adpGood{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--wash)}
+.adpOverrideRow{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 0;padding:10px 12px;border-radius:12px;background:var(--shade)}
+.adpOverrideRow label{font-size:12px;font-weight:650;color:var(--muted)}
+.adpOverrideBtns{display:flex;gap:8px;align-items:center;flex:1;max-width:300px;min-width:190px}
+.adpOverrideBtns input{min-height:36px;padding:6px 10px;font-size:13px}
+.adpOverrideBtns button{min-height:36px;padding:6px 12px;font-size:12px}
+.adpGoals{display:grid;gap:8px;margin:12px 0}
+.adpGoalRow{padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--shade)}
+.adpGoalRow .bar{gap:8px}
+.adpGoalRow small{margin-top:4px;line-height:1.4}
+.adpRecs{margin:10px 0;padding-left:18px;font-size:13px;display:grid;gap:6px;color:var(--ink)}
+@media(max-width:760px){.adpStats{grid-template-columns:1fr 1fr}}
 dialog::backdrop{background:#051b20aa;backdrop-filter:blur(3px)}
 body:has(dialog[open]){overflow:hidden}
 dialog .personalbar{border-bottom:1px solid var(--line);padding-bottom:12px}
