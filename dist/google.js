@@ -12,6 +12,7 @@ let gmailToken = ''
 let gmailEmail = ''
 let gmailSub = ''
 let gmailExpiresAt = 0
+let gmailGeneration = 0
 let gsiPromise = null
 
 export function checkId(input) {
@@ -20,17 +21,12 @@ export function checkId(input) {
 
 export function getConfiguredClientId() {
   try {
-    const params = new URLSearchParams(globalThis.location?.search || '')
-    const fromQuery = (params.get('google_client_id') || '').trim()
-    if (checkId(fromQuery)) return fromQuery
+    const meta = globalThis.document?.querySelector?.('meta[name="moneylens-google-client-id"]')
+    const configured = (meta?.getAttribute('content') || '').trim()
+    if (checkId(configured)) return configured
   } catch {}
   const fromGlobal = (globalThis.MONEYLENS_CONFIG?.googleClientId || '').trim()
   if (checkId(fromGlobal)) return fromGlobal
-  try {
-    const meta = globalThis.document?.querySelector?.('meta[name="moneylens-google-client-id"]')
-    const fromMeta = (meta?.getAttribute('content') || '').trim()
-    if (checkId(fromMeta)) return fromMeta
-  } catch {}
   return ''
 }
 
@@ -97,15 +93,17 @@ export function renderGoogleSignInButton(slotEl, { onCredential, onError, theme 
     client_id: clientId,
     nonce,
     auto_select: false,
+    use_fedcm_for_button: true,
     cancel_on_tap_outside: true,
     use_fedcm_for_prompt: false,
     callback: async resp => {
       try {
         if (!resp?.credential) throw new Error('Google sign-in was cancelled or returned no credential.')
         const expectedNonce = consumePendingNonce()
+        if (!expectedNonce || expectedNonce !== nonce) throw new Error('Missing or invalid sign-in nonce. Please try again.')
         const session = await verifyGoogleIdToken(resp.credential, {
           expectedClientId: clientId,
-          expectedNonce: expectedNonce || undefined
+          expectedNonce
         })
         onCredential?.(session)
       } catch (err) {
@@ -144,6 +142,7 @@ export function gmailStatus() {
 }
 
 export function disconnectGmail() {
+  gmailGeneration++
   const t = gmailToken
   gmailToken = ''
   gmailEmail = ''
@@ -157,81 +156,12 @@ export function signOutGoogle() {
   try { globalThis.google?.accounts?.id?.disableAutoSelect?.() } catch {}
 }
 
-async function verifyOAuthAccessToken(accessToken, expectedClientId, { fetchFn = globalThis.fetch } = {}) {
-  const infoRes = await fetchFn('https://oauth2.googleapis.com/tokeninfo?access_token=' + encodeURIComponent(accessToken), { cache: 'no-store' })
-  if (!infoRes.ok) throw new Error('Google could not verify this access token. Please try again.')
-  const tokenInfo = await infoRes.json()
-  const audience = tokenInfo.aud || tokenInfo.azp || ''
-  if (audience !== expectedClientId) {
-    throw new Error('Google access token audience mismatch. Check your OAuth Client ID.')
-  }
-  const exp = Number(tokenInfo.exp) || (Math.floor(Date.now() / 1000) + Math.max(60, Number(tokenInfo.expires_in) || 3600))
-  const userRes = await fetchFn('https://openidconnect.googleapis.com/v1/userinfo', {
-    headers: { Authorization: 'Bearer ' + accessToken },
-    cache: 'no-store'
-  })
-  if (!userRes.ok) throw new Error('Google could not retrieve your verified profile. Please try again.')
-  const profile = await userRes.json()
-  const claims = validateIdentityClaims({
-    iss: 'https://accounts.google.com',
-    aud: expectedClientId,
-    sub: profile.sub,
-    email: profile.email,
-    email_verified: profile.email_verified,
-    name: profile.name,
-    picture: profile.picture,
-    exp
-  }, { expectedClientId })
-  return { ...claims, authMethod: 'oauth2_tokeninfo' }
-}
-
-// Identity-only OAuth2 popup (for account switching or when GIS button isn't used).
-// Never requests Gmail scope; revokes the access token immediately after verifying identity.
-export async function signInWithGooglePopup({ loginHint = '', selectAccount = false } = {}) {
-  if (!clientId) throw new Error('Configure a public Google OAuth Client ID first.')
-  await loadGsiScript()
-  if (!globalThis.google?.accounts?.oauth2) {
-    throw new Error('Google sign-in is unavailable. Check browser permissions or OAuth setup.')
-  }
-  const token = await new Promise((resolve, reject) => {
-    const fail = err => {
-      const code = err?.type || ''
-      if (code === 'popup_closed' || code === 'access_denied') {
-        reject(new Error('Google sign-in was cancelled or denied. You can try again or explore the synthetic demo.'))
-      } else {
-        reject(new Error('Google access was cancelled or unavailable. Check the authorised origin and test account.'))
-      }
-    }
-    const opts = {
-      client_id: clientId,
-      scope: IDENTITY_SCOPE,
-      include_granted_scopes: false,
-      prompt: selectAccount ? 'select_account' : '',
-      ...(loginHint ? { login_hint: loginHint } : {}),
-      error_callback: fail,
-      callback: r => {
-        if (r?.error) return fail({ type: r.error })
-        if (r?.access_token && globalThis.google.accounts.oauth2.hasGrantedAllScopes(r, ...IDENTITY_SCOPE.split(' '))) {
-          resolve(r.access_token)
-        } else {
-          fail({ type: 'access_denied' })
-        }
-      }
-    }
-    globalThis.google.accounts.oauth2.initTokenClient(opts).requestAccessToken()
-  })
-  try {
-    return await verifyOAuthAccessToken(token, clientId)
-  } finally {
-    // Identity verification only — do not retain an unnecessary OAuth token.
-    revokeToken(token)
-  }
-}
-
 export async function connect(mail = false, { expectedSub = '', loginHint = '' } = {}) {
+  if (!mail || !expectedSub || !loginHint) throw new Error('Sign in first to connect Gmail.')
   if (!globalThis.google?.accounts?.oauth2) {
     throw new Error('Google sign-in is unavailable. Check the OAuth setup or use a file.')
   }
+  const generation = gmailGeneration
   const scope = mail ? GMAIL_SCOPE : IDENTITY_SCOPE
   const tokenResp = await new Promise((resolve, reject) => {
     const fail = err => {
@@ -283,10 +213,12 @@ export async function connect(mail = false, { expectedSub = '', loginHint = '' }
       revokeToken(token)
       throw new Error('The Gmail account you authorized does not match your signed-in Google account. Connection rejected to prevent cross-account leakage.')
     }
+    if (!verifiedSub && !verifiedEmail) { revokeToken(token); throw new Error('Unable to verify which Gmail account was authorized. Connection rejected.') }
     if (loginHint && verifiedEmail && verifiedEmail.toLowerCase() !== loginHint.toLowerCase()) {
       revokeToken(token)
       throw new Error('The Gmail inbox (' + verifiedEmail + ') does not match your signed-in account (' + loginHint + '). Connection rejected.')
     }
+    if (generation !== gmailGeneration) { revokeToken(token); throw new Error('Gmail request cancelled because the account changed.') }
     disconnectGmail()
     gmailToken = token
     gmailSub = verifiedSub || expectedSub || ''
@@ -294,7 +226,9 @@ export async function connect(mail = false, { expectedSub = '', loginHint = '' }
     gmailExpiresAt = Number(info.exp) || (Math.floor(Date.now() / 1000) + Math.max(60, Number(tokenResp.expires_in) || 3600))
   }
 
+  const authorizedGeneration = gmailGeneration
   return async path => {
+    if (authorizedGeneration !== gmailGeneration) throw new Error('Gmail connection changed. Authorize again.')
     const activeToken = mail ? gmailToken : token
     if (!activeToken) throw new Error('Gmail is disconnected. Authorise again to search PDFs.')
     if (mail && gmailExpiresAt <= Math.floor(Date.now() / 1000)) {
@@ -308,7 +242,9 @@ export async function connect(mail = false, { expectedSub = '', loginHint = '' }
       throw new Error('Gmail permission expired or was revoked. Authorise read-only access again.')
     }
     if (!res.ok) throw new Error('Google could not retrieve this item. Check permissions or reconnect.')
-    return res.json()
+    const result = await res.json()
+    if (authorizedGeneration !== gmailGeneration) throw new Error('Gmail connection changed.')
+    return result
   }
 }
 
