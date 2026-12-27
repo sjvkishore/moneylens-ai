@@ -625,17 +625,27 @@ function showAuthGate({notice='',error=''}={}){
  if(slot&&googleClientId){
   const id=googleClientId
   const load=async()=>{
-   const status=$('gisStatus')
+   const status=$('gisStatus'),retry=$('googleRetry')
+   if(retry)retry.hidden=true
+   if(status)status.textContent='Loading Google Sign-In…'
    try{
     await configureGoogle(id)
     if(version!==gateVersion||authMode!=='gate')return
+    const w=Math.max(220,Math.min(340,(slot.parentElement?.clientWidth||320)-2))
     if(!renderGoogleSignInButton(slot,{
-     theme:night?'filled_black':'outline',
+     theme:'outline',
+     width:w,
      onCredential:session=>{if(version===gateVersion&&authMode==='gate'){authBusy=false;enterAuthenticated(session)}},
      onError:err=>{if(version===gateVersion&&authMode==='gate'){authBusy=false;showAuthGate({error:err?.message||'Google sign-in failed or was denied.'})}}
     }))throw Error('Google sign-in button unavailable. Retry loading.')
     if(status)status.textContent=''
-   }catch(err){if(version===gateVersion&&status)status.textContent=err.message}
+    if(retry)retry.hidden=true
+   }catch(err){
+    if(version===gateVersion){
+     if(status)status.textContent=err.message
+     if(retry)retry.hidden=false
+    }
+   }
   }
   $('googleRetry').onclick=load
   load()

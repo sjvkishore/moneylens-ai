@@ -80,7 +80,16 @@ body{font-size:1rem}.eq,.samples{display:flex;align-items:center;gap:8px;flex-wr
 .personalbar button{font-size:14px}
 .personalbar button:first-child,.goalEdit b{margin-right:auto}
 .personalbar button[aria-pressed=true]{background:var(--wash);color:var(--accent)}
-dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:22px;width:min(570px,95vw);max-height:90dvh;padding:clamp(14px,3vw,26px);overflow:auto;overflow-wrap:anywhere}
+dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:22px;width:min(620px,94vw);max-width:94vw;max-height:90dvh;padding:clamp(16px,3.2vw,26px);overflow-y:auto;overflow-x:hidden;overflow-wrap:anywhere;box-sizing:border-box}
+.onboardingForm{width:100%;min-width:0;max-width:100%}
+.onboardingForm>*,.onboardingForm label,.onboardingForm fieldset{min-width:0;max-width:100%;box-sizing:border-box}
+.focusCard{margin:16px 0}
+.focusChipGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px;margin-top:12px}
+.focusAreaItem{display:flex;justify-content:flex-start;text-align:left;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--shade);min-height:48px}
+.focusAreaItem.isTracked{background:var(--wash);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.focusAreaItem span{display:grid;gap:2px;min-width:0}
+.focusAreaItem b{font-size:13px;overflow-wrap:anywhere}
+.focusAreaItem small{font-size:11px;color:var(--accent);margin:0}
 dialog::backdrop{background:#051b20aa;backdrop-filter:blur(3px)}
 body:has(dialog[open]){overflow:hidden}
 dialog .personalbar{border-bottom:1px solid var(--line);padding-bottom:12px}
@@ -337,24 +346,40 @@ button.budgetRow{border:0;border-radius:0;border-bottom:1px solid var(--line)}
 .accountPopover small{font-size:12px;overflow-wrap:anywhere}
 .accountPopover button{width:100%;justify-content:flex-start;min-height:40px;font-size:13px}
 .accountStatusRow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:10px;background:var(--shade);font-size:12px}
-.authWrap{min-height:calc(100dvh - 72px);display:grid;place-items:center;padding:20px 12px 32px}
-.authCard{width:min(520px,100%);background:var(--card);border:1px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:0 18px 46px #071a2024}
-.authHero{position:relative;isolation:isolate;overflow:hidden;padding:28px 26px 24px;background:linear-gradient(125deg,#062f30,#005748 62%,#087557);color:#fff}
+.authWrap{min-height:auto;display:flex;justify-content:center;align-items:flex-start;padding:clamp(22px,5vh,52px) 16px 40px}
+.authCard{width:min(920px,100%);background:var(--card);border:1px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:0 22px 54px #071a2033;display:grid;grid-template-columns:1.05fr 1fr}
+.authHero{position:relative;isolation:isolate;overflow:hidden;padding:36px 32px;background:linear-gradient(145deg,#062f30,#005748 58%,#087557);color:#fff;display:flex;flex-direction:column;justify-content:center}
 .authArt{position:absolute;inset:0;width:100%;height:100%;opacity:.14;pointer-events:none;z-index:-1}
-.authEyebrow{font-size:11px;letter-spacing:.14em;font-weight:750;color:#c5f6df;margin-bottom:8px}
-.authHero h1{font-size:clamp(28px,5vw,38px);letter-spacing:-.04em;display:flex;align-items:center;gap:8px}
-.authHero h1 small{font-size:12px;padding:3px 7px;border-radius:7px;background:#ffffff24;color:#d6ffeb;letter-spacing:.04em}
-.authHero p{color:#d2f6e5;font-size:14px;margin:10px 0 0;line-height:1.5}
-.authBody{padding:22px 26px 24px;display:grid;gap:16px}
+.authEyebrow{font-size:11px;letter-spacing:.14em;font-weight:750;color:#c5f6df;margin-bottom:12px}
+.authHero h1{font-size:clamp(28px,3.6vw,38px);line-height:1.12;letter-spacing:-.04em;margin:0}
+.authHero p{color:#d2f6e5;font-size:14px;margin:14px 0 0;line-height:1.55;max-width:38ch}
+.authHighlights{list-style:none;margin:24px 0 0;padding:0;display:grid;gap:12px}
+.authHighlights li{display:flex;align-items:flex-start;gap:10px}
+.authHighlights li span{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#ffffff24;color:#c8f595;font-size:12px;font-weight:800;flex-shrink:0;margin-top:2px}
+.authHighlights li b{display:block;font-size:13px;color:#fff}
+.authHighlights li small{display:block;font-size:12px;color:#c5f6df;margin-top:1px}
+.authBody{padding:32px 30px;display:grid;gap:16px;align-content:center;min-width:0}
 .authBanner{padding:11px 13px;border-radius:12px;font-size:13px;font-weight:600;line-height:1.45}
 .authInfo{background:var(--wash);color:var(--ink);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
 .authError{background:color-mix(in srgb,#d9534f 14%,var(--card));color:#b33a30;border:1px solid color-mix(in srgb,#d9534f 45%,transparent)}
 [data-theme=dark] .authError{color:#ffb3ad}
-.authSection h2{font-size:19px;margin:0}
-.authSub{margin:6px 0 12px;font-size:13px}
+.authSection h2{font-size:21px;margin:0;letter-spacing:-.03em}
+.authSub{margin:6px 0 16px;font-size:13px;line-height:1.5}
 .authSub code,.authSetup code,.authHonesty code{font-size:12px;background:var(--shade);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
-.authGoogleRow{display:grid;gap:10px;justify-items:stretch}
-.gisSlot{display:flex;justify-content:center;min-height:42px;width:100%}
+.authGoogleRow{display:grid;gap:8px;justify-items:center;width:100%}
+.gisPillWrap{display:inline-flex;align-items:center;justify-content:center;border-radius:999px;overflow:hidden;background:#fff;box-shadow:0 2px 10px #00000024;max-width:100%;min-height:40px}
+.gisSlot{display:flex;justify-content:center;align-items:center;min-height:40px}
+.gisSlot iframe{color-scheme:light;display:block}
+.gisStatusText{margin:0;font-size:12px;text-align:center}
+.gisStatusText:empty{display:none}
+.authTrustRow{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 8px;margin-top:12px}
+.authTrustRow span{padding:3px 9px;border-radius:999px;background:var(--shade);border:1px solid var(--line);font-size:11px;font-weight:650;color:var(--muted)}
+@media(max-width:780px){
+ .authCard{grid-template-columns:1fr;max-width:480px}
+ .authHero{padding:26px 22px 22px}
+ .authHighlights{margin-top:16px;gap:9px}
+ .authBody{padding:24px 20px 22px}
+}
 .authBtnGoogle{width:100%;min-height:46px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-weight:650}
 .authBtnGoogle:hover{background:var(--shade)}
 .gMark{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--wash);color:var(--accent);font-weight:800;font-size:13px}

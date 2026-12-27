@@ -84,8 +84,7 @@ const ROLE_DEFAULTS={
  Student:['Education','Household budget','Savings & investments']
 }
 function focusFieldset(chosen,roleName){
- const defaults=ROLE_DEFAULTS[roleName]||ROLE_DEFAULTS.Salaried
- return `<fieldset class="wide focus"><legend>What goals or areas do you want to track?</legend><div class="focusTools"><small>Recommended defaults for ${safe(roleName)} — keep them or pick only what you want.</small><div class="focusBtns"><button type="button" data-focus-preset="recommended">Use defaults</button><button type="button" data-focus-preset="clear">Clear</button></div></div>${objectives.map((v,i)=>`<label><input type="checkbox" value="${i}" ${chosen.includes(v)?'checked':''}>${v}</label>`).join('')}</fieldset>`
+ return `<fieldset class="wide focus"><legend>What goals or areas do you want to track?</legend><div class="focusTools"><small>Recommended defaults for ${safe(roleName)} — these appear on your Goals screen as quick trackers.</small><div class="focusBtns"><button type="button" data-focus-preset="recommended">Use defaults</button><button type="button" data-focus-preset="clear">Clear</button></div></div>${objectives.map((v,i)=>`<label><input type="checkbox" value="${i}" ${chosen.includes(v)?'checked':''}><span>${v}</span></label>`).join('')}</fieldset>`
 }
 function bindFocusPresets(root,getRole){
  const apply=list=>root.querySelectorAll('.focus input[type=checkbox]').forEach(c=>{c.checked=list.includes(objectives[+c.value])})
@@ -163,7 +162,7 @@ export function openOnboarding(user,onComplete){
 export function setup(render,activate,hooks={}){
  initGoogle()
  const modal=$('workspace'),content=$('inner')
- const open=tab=>{
+ const open=(tab,presetFocus='')=>{
    if(authMode==='gate')return
    if(!modal.open)modal.showModal()
    serial++;clearPdfPassword();getMail=null;firstPage=null
@@ -226,6 +225,12 @@ export function setup(render,activate,hooks={}){
       presets.append(b)
      }
      $('newGoal').before(presets)
+    }
+    if(presetFocus){
+     editing=-1;$('newGoal').reset();$('goalAction').textContent='Add goal'
+     $('goalType').selectedIndex=({'Household budget':1,'Retirement corpus':2,'Debt reduction':3})[presetFocus]||0
+     adjustGoal();$('goalName').value=presetFocus==='Custom goal'?'':presetFocus
+     $('goalName').focus({preventScroll:true})
     }
     $('toData').onclick=()=>open('import')
    }else if(tab==='google'){
@@ -484,7 +489,7 @@ export function setup(render,activate,hooks={}){
  $('workspace').onclose=()=>{serial++;clearPdfPassword();content.replaceChildren();getMail=firstPage=null}
  $('closeWork').onclick=()=>modal.close()
  document.addEventListener('click',e=>{
-  const b=e.target.closest('[data-pane]');if(b)open(b.dataset.pane)
+  const b=e.target.closest('[data-pane]');if(b)open(b.dataset.pane,b.dataset.presetGoal||'')
   if(e.target.id==='clearData'&&active&&confirm('Remove all imported transactions and return to the demo?')){imports=[];active=false;activate(null);scrollTo(0,0)}
  })
  document.addEventListener('change',e=>{if(e.target.id==='goalList'){selected=e.target.value;render()}})
@@ -513,7 +518,26 @@ function askPassword(reason,requestId=serial){
 
 export function personal(demo,spent,month,space="Overview"){
  const goals=preferences().role==='Family'?[]:profile.goals
+ const focus=preferences().focus||[]
+ const isTracked=area=>{
+  const a=area.toLowerCase()
+  return goals.some(g=>{
+   const gn=String(g.name||'').toLowerCase()
+   if(gn===a||gn.includes(a))return true
+   if(a==='debt reduction'&&(g.kind==='Reduce debt'||/loan|debt|emi/.test(gn)))return true
+   if(a==='household budget'&&g.kind==='Monthly spending limit')return true
+   if(a==='retirement corpus'&&(g.kind==='Preserve balance'||/retire/.test(gn)))return true
+   if(a==='savings & investments'&&/saving|invest|emergency|deposit|fund/.test(gn))return true
+   if(a==='education'&&/educat|course|college|school|tuition|fees/.test(gn))return true
+   if(a==='healthcare'&&/health|medic|hospital/.test(gn))return true
+   if(a==='travel'&&/travel|trip|holiday|vacation/.test(gn))return true
+   if(a==='credit cards'&&/card|credit/.test(gn))return true
+   return false
+  })
+ }
+ const focusCard=space==='Goals'&&focus.length?`<article class="focusCard"><div class="bar"><div><h2>Your selected focus areas</h2><small>${focus.length} area${focus.length===1?'':'s'} picked in Profile — click any area to set a rupee target</small></div><button type="button" data-pane="profile">Edit areas</button></div><div class="focusChipGrid">${focus.map(area=>{const done=isTracked(area);return `<button type="button" class="focusAreaItem ${done?'isTracked':''}" data-pane="goals" data-preset-goal="${safe(area)}"><span><b>${safe(area)}</b><small>${done?'Tracked in your goals':'+ Set target'}</small></span></button>`}).join('')}</div></article>`:''
  return (space==="Profile"?`<div class="profileActions"><button data-pane="profile">${safe(profile.name||'My profile')}</button><button data-pane="goals">Manage goals</button><button data-pane="google">Google &amp; Gmail</button><button class="primary" data-pane="import">${demo?'Import statement':'+ Add statement'}</button>${demo?'':'<button id="clearData">Clear session</button>'}</div>`:space==="Goals"?"":`<div class="personalbar compact"><select id="roleQuick" aria-label="Financial profile">${options(roles,preferences().role)}</select><button data-pane="import">Import statement</button></div>`)+
+ focusCard+
  (space!=="Goals"?"":!goals.length?'<article class="mine"><h2>Your goals</h2><p>Add a goal to see your progress.</p><button data-pane="goals">Add goal</button></article>':`<article class="mine"><div class="bar"><h2>${safe(profile.name||'My')} · Latest goals</h2><select id="goalList" aria-label="Choose your goal"><option value="all">All goals</option>${goals.map((g,i)=>`<option value="${i}" ${selected===String(i)?'selected':''}>${safe(g.name)}</option>`).join('')}</select></div>
  <small>Monthly limits use shared spending for ${month}. Other balances are manual.${profile.people?' · Household '+safe(profile.people):''}</small>
  ${goals.map((g,i)=>{

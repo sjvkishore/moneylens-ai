@@ -313,14 +313,19 @@ export function saveGuestProfile(value, store) {
 
 export function renderLoginScreen({ clientId = '', notice = '', error = '', origin = '', busy = false } = {}) {
   const hasId = isValidClientId(clientId)
-  const ellipses = Array.from({ length: 14 }, (_, i) => `<ellipse cx="320" cy="80" rx="${55 + i * 11}" ry="${26 + i * 6}" transform="rotate(-28 320 80)"/>`).join('')
+  const ellipses = Array.from({ length: 14 }, (_, i) => `<ellipse cx="300" cy="110" rx="${58 + i * 13}" ry="${30 + i * 7}" transform="rotate(-24 300 110)"/>`).join('')
   return `<section class="authWrap" aria-label="Sign in to MoneyLens AI">
     <div class="authCard">
       <div class="authHero">
-        <svg class="authArt" viewBox="0 0 460 180" aria-hidden="true" stroke="white" fill="none">${ellipses}</svg>
+        <svg class="authArt" viewBox="0 0 460 320" aria-hidden="true" stroke="white" fill="none">${ellipses}</svg>
         <div class="authEyebrow">PERSONAL FINANCE · INDIA · INR</div>
-        <h1>MoneyLens <small>AI</small></h1>
-        <p>Reconcile statements, spot duplicates &amp; refunds, track budgets across six life stages, and model goals locally in your browser.</p>
+        <h1>See true spending,<br>not alert noise.</h1>
+        <p>Privacy-first analytics for Indian bank &amp; credit card statements — runs locally in your browser with no paid AI APIs.</p>
+        <ul class="authHighlights">
+          <li><span>✓</span><div><b>Reconcile smartly</b><small>Catch refunds, duplicates &amp; card repayments</small></div></li>
+          <li><span>✓</span><div><b>Real statement import</b><small>Multi-file CSV &amp; password-protected PDF support</small></div></li>
+          <li><span>✓</span><div><b>6 life-stage views</b><small>Salaried, Retired, Family, Homemaker, Student &amp; Freelance</small></div></li>
+        </ul>
       </div>
 
       <div class="authBody">
@@ -333,10 +338,15 @@ export function renderLoginScreen({ clientId = '', notice = '', error = '', orig
 
           ${hasId ? `
             <div class="authGoogleRow">
-              <div id="gisButtonSlot" class="gisSlot" aria-label="Google Sign-In button"></div>
-              <p id="gisStatus" role="status">Loading Google Sign-In…</p><button type="button" id="googleRetry" class="authLinkBtn">Retry loading Google sign-in</button>
+              <div class="gisPillWrap"><div id="gisButtonSlot" class="gisSlot" aria-label="Google Sign-In button"></div></div>
+              <p id="gisStatus" class="gisStatusText" role="status">Loading Google Sign-In…</p>
+              <button type="button" id="googleRetry" class="authLinkBtn" hidden>Retry loading Google sign-in</button>
             </div>
-            <small>Sign in to your own browser-local workspace.</small>
+            <div class="authTrustRow" aria-label="Security highlights">
+              <span>RS256 verified</span>
+              <span>Tab-scoped session</span>
+              <span>No stored tokens</span>
+            </div>
           ` : `
             <div class="authNoClient">
               <p><strong>No Google OAuth Client ID is configured on this static site yet.</strong></p>
@@ -364,7 +374,7 @@ export function renderLoginScreen({ clientId = '', notice = '', error = '', orig
 
         <div class="authGuest">
           <button type="button" id="enterGuestDemo" class="authGuestBtn">Explore synthetic demo (not signed in)</button>
-          <small>Uses public synthetic data only · Clearly marked unauthenticated · Strictly separated from signed-in profiles and local statements.</small>
+          <small>Uses public synthetic data only · Strictly separated from signed-in profiles and local statements.</small>
         </div>
 
         <details class="authHonesty">
