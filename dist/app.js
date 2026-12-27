@@ -6,7 +6,7 @@ import {circle,newBook,move} from './circle.js'
 let book=newBook(true),perRole={},topic='',person=''
 import {finances,fields,scenario,classify,panel,buckets} from './household.js'
 import {setup,personal,preferences,switchRole,savedGoals,setAuthContext,resetPersonalState,openOnboarding,getLedgerState,removeStatementById,consumeImportNotice} from './personal.js'
-import {journey,changePlan,resetJourney} from "./journey.js"
+import {journey,changePlan,resetJourney,loanTimeline} from "./journey.js"
 import {compareSpend,comparisonText} from './comparison.js'
 import {renderRecurringCard,loadMerchantRules,saveMerchantRule,resetMerchantRules,listMerchantRules,deleteMerchantRule,buildReconciledCsv} from './insights.js'
 import {estimateIncomeContext,suggestScaledLimits,analyzeCashflowImpact,renderAdaptiveCard} from './adaptive.js'
@@ -377,7 +377,7 @@ function render(){
  const family=()=>['Family','Retired'].includes(role)?(role==='Family'?'<article><h2>Combined family finances</h2><div class="roleLead">'+tilesFor(role,funds,summary.actualSpending).map(([name,value])=>'<div><span>'+esc(name)+'</span><b>'+rupees(value)+'</b></div>').join('')+'</div></article>':'<div class="homeActions"><button data-view="BudgetSettings">Set limits & starting corpus</button></div>')+circle(funds,role,month,book,preferences(),demo,combinedFamily()):'<article><h2>Family overview</h2><p>Choose Family in your financial profile to see consolidated member tracking and shared goals.</p><button id="familySwitch">Open family profile</button></article>'
  const sources=()=>{const rs=listMerchantRules();return '<article class="sources"><div><h2>Alert sources &amp; export</h2><p>'+esc([...new Set(current.map(t=>t.source))].join(' · '))+'</p><div class="actions"><button data-pane="import">Add statement</button><button type="button" id="exportCsv">Export reconciled CSV</button></div>'+(rs.length?'<div class="ruleList"><small>Saved merchant rules ('+rs.length+')</small>'+rs.map(r=>'<span class="ruleChip">'+esc(r.merchant)+' → '+esc(r.category)+' <button type="button" data-del-rule="'+esc(r.merchant)+'" aria-label="Remove rule">×</button></span>').join('')+'</div>':'')+'</div><div><h2>Merchant classifier</h2><div class="samples"><button data-example="UPI SWIGGY BLR">Swiggy</button><button data-example="POS MYNTRA">Myntra</button></div><input id="merchant" aria-label="Merchant description" placeholder="Try UPI SWIGGY BLR"><p id="prediction" aria-live="polite"></p></div></article>'}
  const ledgerView=()=>'<article>'+(drill?'<button id="clear">'+esc(drill.name)+' ×</button>':'')+txFilters()+'<div class="actions"><input id="search" aria-label="Search" placeholder="Search alerts" value="'+esc(search)+'"><select id="filter" aria-label="Type"><option value="">All types</option>'+Object.entries(KIND_LABEL).map(([k,v])=>'<option value="'+k+'" '+(k===filter?'selected':'')+'>'+v+'</option>').join('')+'</select><button type="button" id="exportCsv">Export CSV</button></div><div id="ledger">'+ledger()+'</div></article>'
- const content=view==='Overview'?overview(months):view==='Spending'?allocation()+(!demo?adaptiveSection('spending'):'')+trend(prev)+renderRecurringCard(all,rupees)+(role==='Student'?highlights(role,funds,month,all):'')+lens(prev)+waterfall().replace('<article','<article id="breakdown"'):view==='Goals'?(demo&&role==='Salaried'?journey(cashReport(all,accounts,month,false),month,rupees):'')+planner(plannerInput())+adaptiveSection('goals')+(role!=='Family'&&(!demo||savedGoals().length)?personal(demo,funds.spent,month,'Goals'):''):view==='Family'?family():view==='Profile'?personal(demo,funds.spent,month,'Profile')+renderStatementHistoryCard(getLedgerState())+sources()+'<article><button id="reset">Reset edits</button>'+(undo?'<button id="undo">Undo last match</button>':'')+'</article>':view==='BudgetSettings'?'<button data-view="Spending">Back to spending</button>'+settings():view==='Year'?yearView():view==='Review'?review():ledgerView()
+ const content=view==='Overview'?overview(months):view==='Spending'?allocation()+(!demo?adaptiveSection('spending'):'')+trend(prev)+renderRecurringCard(all,rupees)+(role==='Student'?highlights(role,funds,month,all):'')+lens(prev)+waterfall().replace('<article','<article id="breakdown"'):view==='Goals'?(demo&&role==='Salaried'?journey(cashReport(all,accounts,month,false),month,rupees):'')+planner(plannerInput())+loanTimeline(rupees)+adaptiveSection('goals')+(role!=='Family'&&(!demo||savedGoals().length)?personal(demo,funds.spent,month,'Goals'):''):view==='Family'?family():view==='Profile'?personal(demo,funds.spent,month,'Profile')+renderStatementHistoryCard(getLedgerState())+sources()+'<article><button id="reset">Reset edits</button>'+(undo?'<button id="undo">Undo last match</button>':'')+'</article>':view==='BudgetSettings'?'<button data-view="Spending">Back to spending</button>'+settings():view==='Year'?yearView():view==='Review'?review():ledgerView()
  let headingTag=demo?'SYNTHETIC DEMO':isSample?'SYNTHETIC · SAMPLE CSV':'LOCAL STATEMENTS'
  if(authMode==='guest')headingTag='GUEST · '+headingTag+(demo?' (UNAUTHENTICATED)':'')
  const welcomeBar=welcomeMsg&&authMode==='authenticated'?`<div class="welcomeBanner" role="status"><span>${esc(welcomeMsg)}</span><button type="button" id="dismissWelcome" class="authLinkBtn">Dismiss</button></div>`:''
@@ -435,7 +435,7 @@ $('screen').onchange=e=>{
    document.getElementById(id)?.focus({preventScroll:true})
    return
   }
-  if(t.id==="avatar"||t.id==="extraEmi"){changePlan(t.id,t.value);render();$(t.id).focus({preventScroll:true});return}
+  if(["avatar","extraEmi","loanScenarioType","loanScenarioYears","loanScenarioPace"].includes(t.id)){changePlan(t.id,t.value);render();$(t.id).focus({preventScroll:true});return}
   if(t.id==='shareCorpus'){book.show=t.checked;book.month=month;render();return}
   if(t.id==='paMode'||t.id==='paAccount'||t.id==='paStart'||t.id==='paEnd'){
    if(t.id==='paMode')paMode=t.value
@@ -505,6 +505,7 @@ $('screen').onclick=async e=>{
   }
   if(button.id==='applyScaledBudgets'){
     const incomeCtx=estimateIncomeContext({all,current,accounts,actualIncome:funds?.total||0,actualSpending:summary.actualSpending,incomeOverride})
+    if(incomeCtx.isEstimate)return
     const scaling=suggestScaledLimits({labels:labels(role),used:funds.used,incomeMid:incomeCtx.mid,spending:summary.actualSpending})
     plan={...plan,limits:scaling.limits}
     render();return
