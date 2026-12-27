@@ -177,6 +177,7 @@ export function setup(render,activate,hooks={}){
     <small class="wide">One shared view on this device. Adding names doesn’t invite anyone or connect their accounts.</small>
     <label class="wide"><span><input type="checkbox" id="remember" ${remember?'checked':''}> Remember profile and goal amounts on this device${isAuth?' (isolated to this Google account)':''}</span></label>
     <small class="wide">Stored unencrypted in this browser if checked. Leave off on shared devices. Statement data and OAuth tokens are never saved here.</small>
+    <small class="wide">Currently supports India (INR ₹). Multi-country &amp; currency selection coming soon.</small>
     <button class="primary">Save profile</button><button id="forget" type="button">Clear profile & goals</button></form>`
     bindFocusPresets(content,()=>$('role').value)
     $('role').onchange=()=>{const hint=content.querySelector('.focusTools small');if(hint)hint.textContent='Recommended defaults for '+$('role').value+' — keep them or pick only what you want.'}
@@ -292,6 +293,7 @@ export function setup(render,activate,hooks={}){
     }
    }else{
     content.innerHTML=`<h2>Import statements</h2><p>Files are read in this tab. Refreshing or clearing the session removes imported transactions and corrections.</p>
+    <small>Currently supports Indian bank &amp; credit card statements (INR ₹) — HDFC, ICICI, SBI, Axis, Kotak &amp; generic CSV/text PDF. Multi-country &amp; currency selection coming soon.</small>
     <div class="entry"><label>Account nickname<input id="bankName" placeholder="Salary account" maxlength="42"></label><label>Account type<select id="bankKind"><option>Savings</option><option>Credit card</option></select></label></div>
     ${authMode==='authenticated'?'<label class="drop">Choose a CSV or text PDF<input id="file" type="file" accept=".csv,.pdf"></label>':'<p>Guest mode uses the built-in synthetic statement only. Sign in to upload personal files.</p><button id="guestImportLogin" type="button">Sign in to upload</button>'}
     <div class="actions"><button id="example">Try sample statement</button><a href="./sample.csv" download>CSV template</a></div>
