@@ -127,3 +127,15 @@ assert.equal(bRes.balanceCheck.mismatches, 1)
 assert.equal(bRes.rows[0].category, 'Uncategorised')
 
 console.log('PASS statements: sample.csv, HDFC, ICICI, SBI, Axis, Card Cr/Dr, flipSigns, manual mapping, PDF 2-date, balance check')
+
+// Review regression: custom headers, transaction-date priority, PDF sign and balance.
+const customMapped = parseLines(custom, false, {mapping:{date:0,merchant:1,amount:2,direction:3}})
+assert.equal(customMapped.rows.length, 1)
+assert.equal(customMapped.rows[0].direction, 'debit')
+assert.equal(parseLines(custom, false).headers.length, 4)
+assert.equal(parseLines(['Value Date,Transaction Date,Details,Debit','06/12/2026,05/12/2026,Test,10']).rows[0].date,'2026-12-05')
+assert.equal(parseLines(['01/12/2026 TEST +100.00'], true, {flipSigns:true}).rows[0].direction,'debit')
+const pdfBalance=parseLines(['01/12/2026 TEST 100.00 DR 900.00','02/12/2026 TEST 100.00 DR 800.00'],true)
+assert.equal(pdfBalance.rows[0].balance,900)
+assert.equal(pdfBalance.balanceCheck.matched,1)
+console.log('PASS review: custom headers, transaction date, PDF sign override and balance')
