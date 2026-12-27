@@ -5,6 +5,31 @@ import {changePlan} from './journey.js'
 import {loadAccountJson,saveAccountJson,removeAccountJson,loadGuestProfile,saveGuestProfile,escHtml as safe} from './auth.js'
 import {markAlreadyImported,lookupMerchantRule,importAccount} from './insights.js'
 
+const PDF_PASSWORD_HINTS=[
+ ['','Select bank to see common password format'],
+ ['HDFC Bank','Savings: usually Customer ID. Credit Card: first 4 letters of name (CAPS or lowercase) + DDMM of DOB, or first 4 letters + last 4 digits of card.'],
+ ['ICICI Bank','Savings: first 4 letters of name (lowercase) + DDMM of DOB. Credit Card: first 4 letters of name (lowercase) + DDMM of DOB.'],
+ ['SBI','Savings/YONO: last 5 digits of mobile + DDMMYY of DOB, or Account Number (check email). SBI Card: DOB (DDMMYYYY) + last 4 digits of card.'],
+ ['Axis Bank','Savings: first 4 letters of name (CAPS) + DDMM of DOB, or Customer ID. Credit Card: first 4 letters of name (CAPS) + DDMM of DOB.'],
+ ['Kotak Mahindra Bank','Savings/811: CRN (Customer Relationship Number) or DDMMYY. Credit Card: first 4 letters + DDMM of DOB (check email).'],
+ ['Other / Generic','Often DOB (DDMMYYYY), first 4 letters of name + DDMM, PAN (CAPS), or Customer ID. Check your statement email if unsure.']
+]
+function detectBankHint(fileName=''){
+ const s=String(fileName||'').toLowerCase()
+ if(s.includes('hdfc'))return 'HDFC Bank'
+ if(s.includes('icici'))return 'ICICI Bank'
+ if(s.includes('sbi'))return 'SBI'
+ if(s.includes('axis'))return 'Axis Bank'
+ if(s.includes('kotak'))return 'Kotak Mahindra Bank'
+ return ''
+}
+function pwHintText(bank){
+ const row=PDF_PASSWORD_HINTS.find(([k])=>k===bank)
+ return row&&bank?`${row[1]} (Formats vary by account/card type — check your bank email if this does not match.)`:'Select your bank above to see common statement password patterns. Passwords stay in memory only.'
+}
+function pwReferenceHtml(){
+ return `<details><summary>Common PDF password formats (Indian banks)</summary><div class="pwRefList">${PDF_PASSWORD_HINTS.filter(([k])=>k&&k!=='Other / Generic').map(([k,v])=>`<div><b>${safe(k)}:</b> ${safe(v)}</div>`).join('')}</div><small>Formats are common examples only and can vary by card/account variant or bank updates. Check your statement email if unsure.</small></details>`
+}
 const kinds=['Build savings','Monthly spending limit','Preserve balance','Reduce debt']
 const $=id=>document.getElementById(id)
 const money=n=>'₹'+Number(n).toLocaleString('en-IN',{maximumFractionDigits:2})
@@ -309,6 +334,7 @@ export function setup(render,activate,hooks={}){
     <div class="actions"><button id="example">Try sample statement</button><a href="./sample.csv" download>CSV template</a></div>
     <details><summary>Supported formats</summary><p>INR only. Recognises common HDFC, ICICI, SBI, Axis, Kotak and generic bank/credit-card CSV layouts (including metadata header rows, UTF-8 BOM, separate Withdrawal/Deposit or signed Amount with Cr/Dr, parentheses, and Balance checks).</p>
     <p>PDF statements with one or two dates (Txn/Value Date), description, amount + DR/CR or sign, and optional running balance are extracted locally. Select multiple files together to reuse one in-memory PDF password across statements from the same bank. Use <b>Adjust CSV columns</b> or <b>Flip debit/credit signs</b> in the preview for non-standard exports.</p></details>
+    ${pwReferenceHtml()}
     <div id="preview" role="status"></div>`
     $('example').onclick=async()=>{try{await read(await (await fetch('./sample.csv')).text(),false,'Sample CSV')}catch{if($('preview'))$('preview').textContent='Sample unavailable.'}}
     if($('guestImportLogin'))$('guestImportLogin').onclick=()=>{modal.close();hooks.onOpenLogin?.()}
@@ -504,6 +530,14 @@ function askPassword(reason,requestId=serial){
  const dlg=$('passwordBox')
  const label=activePdfName?` (${activePdfName})`:''
  $('pwHint').textContent=reason===2?`Incorrect password${label}. Try again.`:`This PDF${label} needs a password.`
+ const bankSel=$('pwBank'),fmtEl=$('pwFormatHint')
+ if(bankSel&&fmtEl){
+  bankSel.innerHTML=PDF_PASSWORD_HINTS.map(([k,v])=>`<option value="${safe(k)}">${safe(k?k:v)}</option>`).join('')
+  const auto=detectBankHint(activePdfName)
+  bankSel.value=auto
+  fmtEl.textContent=pwHintText(auto)
+  bankSel.onchange=()=>{fmtEl.textContent=pwHintText(bankSel.value)}
+ }
  const reuseBox=$('pwReuse')
  if(reuseBox){reuseBox.checked=false;reuseBox.disabled=!batchPasswordScope}
  dlg.returnValue='';dlg.showModal()
