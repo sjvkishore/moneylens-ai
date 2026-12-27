@@ -83,6 +83,7 @@ function detectSep(line){
   return ','
 }
 
+const KNOWN_BANKS=['HDFC Bank','ICICI Bank','SBI','Axis Bank','Kotak Mahindra Bank','HSBC','IndusInd Bank','IDFC FIRST Bank','Yes Bank','Standard Chartered','RBL Bank','Federal Bank','Canara Bank','OneCard','American Express']
 function detectBankFormat(rawHeaders,preamble,pdf,isCard){
   const h=rawHeaders.map(normHeader).join('|')
   const meta=preamble.join(' ').toLowerCase()
@@ -91,7 +92,16 @@ function detectBankFormat(rawHeaders,preamble,pdf,isCard){
   if(meta.includes('state bank')||meta.includes('sbi')||(h.includes('txndate')&&h.includes('refnochequeno')))return 'SBI'
   if(meta.includes('axis')||(h.includes('trandate')&&h.includes('initbr')))return 'Axis Bank'
   if(meta.includes('kotak'))return 'Kotak Mahindra Bank'
-  if(meta.includes('onecard')||meta.includes('amex')||meta.includes('american express'))return 'Credit card statement'
+  if(meta.includes('hsbc'))return 'HSBC'
+  if(meta.includes('indusind'))return 'IndusInd Bank'
+  if(meta.includes('idfc'))return 'IDFC FIRST Bank'
+  if(meta.includes('yes bank')||meta.includes('yesbank'))return 'Yes Bank'
+  if(meta.includes('standard chartered')||meta.includes('stanchart'))return 'Standard Chartered'
+  if(meta.includes('rbl bank')||meta.includes('rblcard'))return 'RBL Bank'
+  if(meta.includes('federal bank'))return 'Federal Bank'
+  if(meta.includes('canara'))return 'Canara Bank'
+  if(meta.includes('onecard')||meta.includes('one card'))return 'OneCard'
+  if(meta.includes('amex')||meta.includes('american express'))return 'American Express'
   if(pdf)return isCard?'Credit card PDF':'Bank/card PDF'
   return 'Generic CSV'
 }
@@ -262,8 +272,8 @@ export function parseLines(lines,pdf=false,options={}){
   }else{
     detectedFormat=detectBankFormat([],lines.slice(0,30),true,isCardPdf)
   }
-  const detectedAccountType=(isCardPdf||/credit\s*card/i.test(detectedFormat)||/credit\s*card/i.test(headSample))?'Credit card':'Savings'
-  const specificBank=['HDFC Bank','ICICI Bank','SBI','Axis Bank','Kotak Mahindra Bank'].includes(detectedFormat)?detectedFormat:''
+  const detectedAccountType=(isCardPdf||/credit\s*card|onecard|american express/i.test(detectedFormat)||/credit\s*card/i.test(headSample))?'Credit card':'Savings'
+  const specificBank=KNOWN_BANKS.includes(detectedFormat)?detectedFormat:''
   const suggestedNickname=specificBank?`${specificBank} ${detectedAccountType}`:(detectedAccountType==='Credit card'?'Credit card':'')
 
   const nonEmpty=(lines||[]).map(l=>String(l||'').replace(/^\uFEFF/,'').trim()).filter(Boolean)

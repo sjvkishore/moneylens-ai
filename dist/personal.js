@@ -13,6 +13,16 @@ const PDF_PASSWORD_HINTS=[
  ['SBI','Savings/YONO: last 5 digits of mobile + DDMMYY of DOB, or Account Number (check email). SBI Card: DOB (DDMMYYYY) + last 4 digits of card.'],
  ['Axis Bank','Savings: first 4 letters of name (CAPS) + DDMM of DOB, or Customer ID. Credit Card: first 4 letters of name (CAPS) + DDMM of DOB.'],
  ['Kotak Mahindra Bank','Savings/811: CRN (Customer Relationship Number) or DDMMYY. Credit Card: first 4 letters + DDMM of DOB (check email).'],
+ ['HSBC','Credit Card / Savings: often DDMMYY + last 4 digits of card/account, or DOB (DDMMYYYY) — verify in your HSBC eStatement email.'],
+ ['IndusInd Bank','Savings: first 4 letters of name + DDMM of DOB. Credit Card: first 4 letters + DDMM of DOB (check email).'],
+ ['IDFC FIRST Bank','Savings: Customer ID or DDMMYYYY. Credit Card: DDMM + last 4 digits of card (check email).'],
+ ['Yes Bank','Savings: Customer ID or DDMMYYYY. Credit Card: first 4 letters of name (CAPS) + DDMM of DOB.'],
+ ['Standard Chartered','Often first 4 letters of name + DOB/DDMM, or check your statement email.'],
+ ['RBL Bank','Credit Card: DOB (DDMMYYYY) or first 4 letters + DDMM (check email).'],
+ ['Federal Bank','Savings: first 4 letters of name (CAPS) + DDMM or Customer ID (check email).'],
+ ['Canara Bank','Savings: Customer ID or Account Number (check email).'],
+ ['OneCard','First 4 letters of name (CAPS) + DDMM of DOB (check OneCard app/email).'],
+ ['American Express','Often DOB or card-specific pattern shown in your Amex eStatement email.'],
  ['Other / Generic','Often DOB (DDMMYYYY), first 4 letters of name + DDMM, PAN (CAPS), or Customer ID. Check your statement email if unsure.']
 ]
 function detectBankHint(fileName=''){
@@ -22,6 +32,16 @@ function detectBankHint(fileName=''){
  if(s.includes('sbi'))return 'SBI'
  if(s.includes('axis'))return 'Axis Bank'
  if(s.includes('kotak'))return 'Kotak Mahindra Bank'
+ if(s.includes('hsbc'))return 'HSBC'
+ if(s.includes('indusind'))return 'IndusInd Bank'
+ if(s.includes('idfc'))return 'IDFC FIRST Bank'
+ if(s.includes('yesbank')||s.includes('yes_bank')||s.includes('yes bank'))return 'Yes Bank'
+ if(s.includes('stanchart')||s.includes('chartered'))return 'Standard Chartered'
+ if(s.includes('rbl'))return 'RBL Bank'
+ if(s.includes('federal'))return 'Federal Bank'
+ if(s.includes('canara'))return 'Canara Bank'
+ if(s.includes('onecard'))return 'OneCard'
+ if(s.includes('amex')||s.includes('american'))return 'American Express'
  return ''
 }
 function pwHintText(bank){
@@ -343,7 +363,7 @@ export function setup(render,activate,hooks={}){
     }
    }else{
     content.innerHTML=`<h2>Import statements</h2><p>Files are read in this tab. Refreshing or clearing the session removes imported transactions and corrections.</p>
-    <small>Designed for Indian INR bank and credit-card statements. Recognition is best-effort; verify the preview before importing. Multi-currency is not supported.</small>
+    <small>Designed for Indian INR bank and credit-card statements (15 named banks/cards + generic CSV &amp; text PDF). Recognition is best-effort; verify the preview before importing. Multi-currency is not supported.</small>
     <div class="entry"><label>Account nickname (single file)<input id="bankName" placeholder="Salary account" maxlength="42"></label><label>Account type (single file)<select id="bankKind"><option>Savings</option><option>Credit card</option></select></label></div>
     ${authMode==='authenticated'?'<label class="drop">Choose one or more CSV / text PDF files<input id="file" type="file" accept=".csv,.pdf" multiple></label><small>Multiple PDFs with the same password? Check “Reuse for remaining PDFs” once when prompted. Passwords stay in memory only and clear after the batch is read.</small>':'<p>Guest mode uses the built-in synthetic statement only. Sign in to upload personal files.</p><button id="guestImportLogin" type="button">Sign in to upload</button>'}
     <div class="actions"><button id="example">Try sample statement</button><a href="./sample.csv" download>CSV template</a></div>

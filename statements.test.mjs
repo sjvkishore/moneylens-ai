@@ -175,3 +175,20 @@ const axisMismatch = parseLines([
 assert.equal(axisMismatch.statementCheck.debitMatch, false)
 assert.ok(axisMismatch.statementCheck.warnings.length === 1)
 console.log('PASS axis credit card PDF: UTR extracted to ref, real amounts & Cr/Dr preserved, summary check & auto-fill verified')
+
+// Expanded bank coverage: HSBC, IndusInd, IDFC FIRST, OneCard, Amex
+const hsbcRes = parseLines([
+  'HSBC Credit Card Statement',
+  '15/12/2023 UPI PAYMENT RECEIVED - 334943762184 12,500.00 Cr',
+  '16/12/2023 SWIGGY BANGALORE 840.00 Dr'
+], true)
+assert.equal(hsbcRes.detectedBank, 'HSBC')
+assert.equal(hsbcRes.detectedAccountType, 'Credit card')
+assert.equal(hsbcRes.suggestedNickname, 'HSBC Credit card')
+assert.equal(hsbcRes.rows[0].amount, 12500)
+assert.equal(hsbcRes.rows[0].reference, '334943762184')
+assert.equal(parseLines(['IDFC FIRST Bank Statement', 'Date,Description,Debit,Credit', '01/12/2026,Test,500,']).detectedBank, 'IDFC FIRST Bank')
+assert.equal(parseLines(['IndusInd Bank Statement', 'Date,Description,Debit,Credit', '01/12/2026,Test,500,']).detectedBank, 'IndusInd Bank')
+assert.equal(parseLines(['OneCard Statement', 'Date,Description,Amount', '01/12/2026,Test,500 Dr']).detectedAccountType, 'Credit card')
+assert.equal(parseLines(['American Express Statement', 'Date,Description,Amount', '01/12/2026,Test,500 Dr']).detectedBank, 'American Express')
+console.log('PASS expanded banks: HSBC, IDFC FIRST, IndusInd, OneCard, American Express verified')
