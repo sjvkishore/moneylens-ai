@@ -1,8 +1,11 @@
-let character='Family',extra=0
-export function resetJourney(){character='Family';extra=0}
+let character='Family',extra=0,loanScenarioType='home',loanScenarioYears=25,loanScenarioPace=100
+export function resetJourney(){character='Family';extra=0;loanScenarioType='home';loanScenarioYears=25;loanScenarioPace=100}
 export function changePlan(field,value){
  if(field==='avatar')character=value
  if(field==='extraEmi')extra=Number(value)
+ if(field==='loanScenarioType'){loanScenarioType=value==='other'?'other':'home';loanScenarioYears=loanScenarioType==='home'?25:5}
+ if(field==='loanScenarioYears')loanScenarioYears=Number(value)
+ if(field==='loanScenarioPace')loanScenarioPace=Number(value)
 }
 function sampleBalances(report,month){
  const m=+month.slice(-2), date=i=>new Date(2026,i-1,1).toLocaleDateString('en-IN',{month:'short',year:'numeric'})
@@ -91,6 +94,43 @@ const destinations={
  'Home deposit':`<path fill="#ffc977" d="M5 20 23 5l18 15v23H5Z"/><path fill="#ff8962" d="M32 11V4h6v13M1 21 23 2l22 19-4 4L23 10 5 25Z"/><path fill="#fff7de" d="M11 43V28h10v15M27 26h8v9h-8Z"/>`,
  'Emergency fund':`<path fill="#75ded2" d="M23 2Q32 8 42 9C42 29 38 36 23 44 8 36 4 29 4 9Q14 8 23 2Z"/><path stroke="white" stroke-width="6" d="M23 14v17M15 22h16"/>`,
  'Debt-free':`<path stroke="#153947" stroke-width="8" d="M12 24V14a11 11 0 0 1 22 0"/><path stroke="#b0e8de" stroke-width="4" d="M12 24V14a11 11 0 0 1 22 0"/><rect x="5" y="19" width="36" height="24" rx="6" fill="#63d7a6"/><path stroke-width="3.5" d="m15 31 6 5 10-11"/>`
+}
+destinations['Home loan']=destinations['Home deposit']
+destinations['Other loan']=destinations['Debt-free']
+
+// Independent synthetic principal-only loan illustration. No real loan values are altered.
+export function loanScenario(type='home',years=25,pace=100){
+ const home=type!=='other',min=home?20:1,max=home?30:10
+ const term=Math.max(min,Math.min(max,Math.round(Number(years)|| (home?25:5))))
+ const speed=[80,100,120].includes(Number(pace))?Number(pace):100
+ const months=term*12,principal=home?5000000:240000
+ const elapsed=12,principalPerMonth=principal/months
+ const paid=Math.min(principal,principalPerMonth*elapsed)
+ const remain=Math.max(0,principal-paid),projected=elapsed+Math.ceil(Math.max(0,remain/(principalPerMonth*speed/100))-1e-9)
+ const monthLabel=n=>new Date(Date.UTC(2026,n,1)).toLocaleDateString('en-IN',{month:'short',year:'numeric',timeZone:'UTC'})
+ return {type:home?'home':'other',term,min,max,speed,months,principal,elapsed,paid,remain,progress:paid/principal*100,principalPerMonth,projected,
+  start:monthLabel(0),snapshot:monthLabel(elapsed),originalDue:monthLabel(months),
+  projectedDue:projected>max*12?'Beyond '+max+'-year model':projected<min*12?'Before '+min+'-year model':monthLabel(projected),
+  milestones:[25,50,75,100].map(pct=>({pct,date:monthLabel(Math.ceil(months*pct/100)),reached:paid>=principal*pct/100}))}
+}
+export function loanTimeline(f){
+ const s=loanScenario(loanScenarioType,loanScenarioYears,loanScenarioPace)
+ const name=s.type==='home'?'Home loan':'Other loan'
+ const delta=s.projected-s.months
+ const opts=(values,selected)=>values.map(v=>`<option value="${v}" ${v===selected?'selected':''}>${v}</option>`).join('')
+ const pct=Math.min(100,Math.round(s.progress))
+ return `<article class="journey loanScenario"><div class="bar"><h2>Long-term loan journey</h2><small>Illustrative · not linked to transactions</small></div>
+ <p>Explore a fictional principal-only loan with milestone dates, without changing any of your actual loans.</p>
+ <div class="planOptions"><label>Loan type<select id="loanScenarioType"><option value="home" ${s.type==='home'?'selected':''}>Home loan</option><option value="other" ${s.type==='other'?'selected':''}>Other loan</option></select></label>
+ <label>Original term (years)<select id="loanScenarioYears">${opts(Array.from({length:s.max-s.min+1},(_,i)=>s.min+i),s.term)}</select></label>
+ <label>Future principal pace (%)<select id="loanScenarioPace">${opts([80,100,120],s.speed)}</select></label></div>
+ <div class="paths"><section style="--tone:var(--accent)"><div class="bar"><strong>${name}</strong><b>${pct}% principal repaid</b></div>
+ <div class="pathrow"><div><strong>${f(Math.round(s.remain))}</strong><small>Illustrative outstanding principal of ${f(s.principal)}</small></div></div>
+ ${goalPath(name,pct,Math.round(s.progress*(s.elapsed-1)/s.elapsed),pct)}
+ <div class="arrival">Original completion <b>${s.originalDue}</b><br>Scenario completion <b>${s.projectedDue}</b><small> ${delta===0?'On original schedule':Math.abs(delta)+' months '+(delta>0?'later':'earlier')}</small></div>
+ <div class="schedule"><div class="bar"><b>Tracking started</b><b>${s.start}</b></div><div class="bar today"><b>Illustration snapshot</b><b>${s.snapshot}</b></div>
+ <div class="columns"><span>Paid</span><span>Planned milestone</span><span>Status</span></div><ol>${s.milestones.map(m=>`<li class="${m.reached?'reached':''}"><b>${m.pct}%</b><span>${m.date}</span><span>${m.reached?'Reached':'Planned'}</span></li>`).join('')}</ol>
+ </div><small>Illustrative monthly principal: ${f(Math.round(s.principalPerMonth))}. No interest, fees, taxes, lender rules or real payments are modeled. Home-loan terms: 20–30 years; other loan terms: 1–10 years. Projections outside the range are labelled, never silently capped.</small></section></div></article>`
 }
 function goalPath(name,pct,previous,planned){
  const x=n=>34+1.85*n
