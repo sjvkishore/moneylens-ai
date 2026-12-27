@@ -80,7 +80,38 @@ body{font-size:1rem}.eq,.samples{display:flex;align-items:center;gap:8px;flex-wr
 .personalbar button{font-size:14px}
 .personalbar button:first-child,.goalEdit b{margin-right:auto}
 .personalbar button[aria-pressed=true]{background:var(--wash);color:var(--accent)}
-dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:22px;width:min(570px,95vw);max-height:90dvh;padding:clamp(14px,3vw,26px);overflow:auto;overflow-wrap:anywhere}
+dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:22px;width:min(620px,94vw);max-width:94vw;max-height:90dvh;padding:clamp(16px,3.2vw,26px);overflow-y:auto;overflow-x:hidden;overflow-wrap:anywhere;box-sizing:border-box}
+.onboardingForm{width:100%;min-width:0;max-width:100%}
+.onboardingForm>*,.onboardingForm label,.onboardingForm fieldset{min-width:0;max-width:100%;box-sizing:border-box}
+.focusCard{margin:16px 0}
+.focusChipGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px;margin-top:12px}
+.focusAreaItem{display:flex;justify-content:flex-start;text-align:left;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--shade);min-height:48px}
+.focusAreaItem.isTracked{background:var(--wash);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.focusAreaItem span{display:grid;gap:2px;min-width:0}
+.focusAreaItem b{font-size:13px;overflow-wrap:anywhere}
+.focusAreaItem small{font-size:11px;color:var(--accent);margin:0}
+.adaptiveCard{margin:16px 0}
+.adaptiveCard .bar{flex-wrap:wrap}
+.adpEstBadge{display:inline-flex;padding:2px 7px;border-radius:999px;background:color-mix(in srgb,#d6a153 22%,var(--card));border:1px solid color-mix(in srgb,#d6a153 55%,transparent);color:var(--ink);font-size:10px;font-weight:800;letter-spacing:.05em}
+.adpActBadge{display:inline-flex;padding:2px 7px;border-radius:999px;background:var(--wash);color:var(--accent);font-size:10px;font-weight:800;letter-spacing:.05em}
+.adpStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+.adpStats>div{padding:12px;border-radius:12px;background:var(--shade);border:1px solid var(--line);min-width:0}
+.adpStats strong{display:block;font-size:clamp(16px,2.2vw,22px);overflow-wrap:anywhere;letter-spacing:-.02em;margin-top:2px}
+.adpStatus{padding:11px 13px;border-radius:12px;border:1px solid var(--line);background:var(--shade);margin:10px 0}
+.adpStatus.adpBad{border-color:color-mix(in srgb,#d9534f 50%,transparent);background:color-mix(in srgb,#d9534f 10%,var(--card))}
+.adpStatus.adpWarn{border-color:color-mix(in srgb,#d6a153 55%,transparent);background:color-mix(in srgb,#d6a153 12%,var(--card))}
+.adpStatus.adpGood{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--wash)}
+.adpOverrideRow{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 0;padding:10px 12px;border-radius:12px;background:var(--shade)}
+.adpOverrideRow label{font-size:12px;font-weight:650;color:var(--muted)}
+.adpOverrideBtns{display:flex;gap:8px;align-items:center;flex:1;max-width:300px;min-width:190px}
+.adpOverrideBtns input{min-height:36px;padding:6px 10px;font-size:13px}
+.adpOverrideBtns button{min-height:36px;padding:6px 12px;font-size:12px}
+.adpGoals{display:grid;gap:8px;margin:12px 0}
+.adpGoalRow{padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--shade)}
+.adpGoalRow .bar{gap:8px}
+.adpGoalRow small{margin-top:4px;line-height:1.4}
+.adpRecs{margin:10px 0;padding-left:18px;font-size:13px;display:grid;gap:6px;color:var(--ink)}
+@media(max-width:760px){.adpStats{grid-template-columns:1fr 1fr}}
 dialog::backdrop{background:#051b20aa;backdrop-filter:blur(3px)}
 body:has(dialog[open]){overflow:hidden}
 dialog .personalbar{border-bottom:1px solid var(--line);padding-bottom:12px}
@@ -337,24 +368,40 @@ button.budgetRow{border:0;border-radius:0;border-bottom:1px solid var(--line)}
 .accountPopover small{font-size:12px;overflow-wrap:anywhere}
 .accountPopover button{width:100%;justify-content:flex-start;min-height:40px;font-size:13px}
 .accountStatusRow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:10px;background:var(--shade);font-size:12px}
-.authWrap{min-height:calc(100dvh - 72px);display:grid;place-items:center;padding:20px 12px 32px}
-.authCard{width:min(520px,100%);background:var(--card);border:1px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:0 18px 46px #071a2024}
-.authHero{position:relative;isolation:isolate;overflow:hidden;padding:28px 26px 24px;background:linear-gradient(125deg,#062f30,#005748 62%,#087557);color:#fff}
+.authWrap{min-height:auto;display:flex;justify-content:center;align-items:flex-start;padding:clamp(22px,5vh,52px) 16px 40px}
+.authCard{width:min(920px,100%);background:var(--card);border:1px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:0 22px 54px #071a2033;display:grid;grid-template-columns:1.05fr 1fr}
+.authHero{position:relative;isolation:isolate;overflow:hidden;padding:36px 32px;background:linear-gradient(145deg,#062f30,#005748 58%,#087557);color:#fff;display:flex;flex-direction:column;justify-content:center}
 .authArt{position:absolute;inset:0;width:100%;height:100%;opacity:.14;pointer-events:none;z-index:-1}
-.authEyebrow{font-size:11px;letter-spacing:.14em;font-weight:750;color:#c5f6df;margin-bottom:8px}
-.authHero h1{font-size:clamp(28px,5vw,38px);letter-spacing:-.04em;display:flex;align-items:center;gap:8px}
-.authHero h1 small{font-size:12px;padding:3px 7px;border-radius:7px;background:#ffffff24;color:#d6ffeb;letter-spacing:.04em}
-.authHero p{color:#d2f6e5;font-size:14px;margin:10px 0 0;line-height:1.5}
-.authBody{padding:22px 26px 24px;display:grid;gap:16px}
+.authEyebrow{font-size:11px;letter-spacing:.14em;font-weight:750;color:#c5f6df;margin-bottom:12px}
+.authHero h1{font-size:clamp(28px,3.6vw,38px);line-height:1.12;letter-spacing:-.04em;margin:0}
+.authHero p{color:#d2f6e5;font-size:14px;margin:14px 0 0;line-height:1.55;max-width:38ch}
+.authHighlights{list-style:none;margin:24px 0 0;padding:0;display:grid;gap:12px}
+.authHighlights li{display:flex;align-items:flex-start;gap:10px}
+.authHighlights li span{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#ffffff24;color:#c8f595;font-size:12px;font-weight:800;flex-shrink:0;margin-top:2px}
+.authHighlights li b{display:block;font-size:13px;color:#fff}
+.authHighlights li small{display:block;font-size:12px;color:#c5f6df;margin-top:1px}
+.authBody{padding:32px 30px;display:grid;gap:16px;align-content:center;min-width:0}
 .authBanner{padding:11px 13px;border-radius:12px;font-size:13px;font-weight:600;line-height:1.45}
 .authInfo{background:var(--wash);color:var(--ink);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
 .authError{background:color-mix(in srgb,#d9534f 14%,var(--card));color:#b33a30;border:1px solid color-mix(in srgb,#d9534f 45%,transparent)}
 [data-theme=dark] .authError{color:#ffb3ad}
-.authSection h2{font-size:19px;margin:0}
-.authSub{margin:6px 0 12px;font-size:13px}
+.authSection h2{font-size:21px;margin:0;letter-spacing:-.03em}
+.authSub{margin:6px 0 16px;font-size:13px;line-height:1.5}
 .authSub code,.authSetup code,.authHonesty code{font-size:12px;background:var(--shade);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
-.authGoogleRow{display:grid;gap:10px;justify-items:stretch}
-.gisSlot{display:flex;justify-content:center;min-height:42px;width:100%}
+.authGoogleRow{display:grid;gap:8px;justify-items:center;width:100%}
+.gisPillWrap{display:inline-flex;align-items:center;justify-content:center;border-radius:999px;overflow:hidden;background:#fff;box-shadow:0 2px 10px #00000024;max-width:100%;min-height:40px}
+.gisSlot{display:flex;justify-content:center;align-items:center;min-height:40px}
+.gisSlot iframe{color-scheme:light;display:block}
+.gisStatusText{margin:0;font-size:12px;text-align:center}
+.gisStatusText:empty{display:none}
+.authTrustRow{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 8px;margin-top:12px}
+.authTrustRow span{padding:3px 9px;border-radius:999px;background:var(--shade);border:1px solid var(--line);font-size:11px;font-weight:650;color:var(--muted)}
+@media(max-width:780px){
+ .authCard{grid-template-columns:1fr;max-width:480px}
+ .authHero{padding:26px 22px 22px}
+ .authHighlights{margin-top:16px;gap:9px}
+ .authBody{padding:24px 20px 22px}
+}
 .authBtnGoogle{width:100%;min-height:46px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-weight:650}
 .authBtnGoogle:hover{background:var(--shade)}
 .gMark{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--wash);color:var(--accent);font-weight:800;font-size:13px}
@@ -399,6 +446,45 @@ button.budgetRow{border:0;border-radius:0;border-bottom:1px solid var(--line)}
 .mapGrid select{min-height:36px;padding:6px 8px;font-size:12px}
 .flipRow{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin:8px 0;cursor:pointer}
 .pwReuse{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin:10px 0 4px;cursor:pointer}
+.pwBankLabel{display:grid;gap:4px;font-size:12px;font-weight:600;margin:8px 0 4px}
+.pwBankLabel select{min-height:36px;padding:6px 10px;font-size:13px}
+.pwFormatHint{margin:4px 0 10px;padding:8px 10px;border-radius:10px;background:var(--shade);border:1px solid var(--line);font-size:12px;color:var(--ink);line-height:1.45}
+.pwRefList{display:grid;gap:6px;margin:8px 0}
+.pwRefList div{padding:7px 10px;border-radius:9px;background:var(--shade);font-size:12px;line-height:1.4}
+.importActivityCard,.stmtHistoryCard,.periodAnalyticsCard{margin:16px 0}
+.importActivityCard .bar,.stmtHistoryCard .bar,.periodAnalyticsCard .bar{flex-wrap:wrap}
+.impStats,.paTotals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.paTotals{grid-template-columns:repeat(5,minmax(0,1fr))}
+.impStats>div,.paTotals>div{padding:11px 12px;border-radius:12px;background:var(--shade);border:1px solid var(--line);min-width:0}
+.impStats strong,.paTotals strong{display:block;font-size:clamp(15px,2vw,20px);margin-top:2px;overflow-wrap:anywhere}
+.impStats strong small{display:inline;font-size:12px;color:var(--muted)}
+.newBatchNote{margin:4px 0 8px}
+.stmtMiniList,.stmtList,.paPeriods{display:grid;gap:8px;margin-top:10px}
+.stmtMiniRow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:12px;background:var(--shade);border:1px solid var(--line)}
+.stmtMiniRight{text-align:right;flex-shrink:0}
+.stmtItem{padding:12px;border-radius:12px;background:var(--shade);border:1px solid var(--line);display:grid;gap:8px}
+.stmtCounts{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted)}
+.stmtCounts b{color:var(--ink)}
+.stmtStatus{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:750;vertical-align:middle}
+.stmtStatus.stOk{background:var(--wash);color:var(--accent)}
+.stmtStatus.stWarn{background:color-mix(in srgb,#d6a153 20%,var(--card));color:var(--ink);border:1px solid color-mix(in srgb,#d6a153 55%,transparent)}
+.stmtStatus.stDup{background:color-mix(in srgb,#7986df 18%,var(--card));color:var(--ink);border:1px solid color-mix(in srgb,#7986df 45%,transparent)}
+.stmtStatus.stBad{background:color-mix(in srgb,#d9534f 16%,var(--card));color:#b33a30}
+[data-theme=dark] .stmtStatus.stBad{color:#ffb3ad}
+.stmtDelBtn{min-height:34px;padding:5px 11px;font-size:12px;color:#b33a30}
+[data-theme=dark] .stmtDelBtn{color:#ffb3ad}
+.stmtWarn{color:var(--muted)}.stmtErr{color:#b33a30}[data-theme=dark] .stmtErr{color:#ffb3ad}
+.newBadge{display:inline-flex;padding:1px 6px;border-radius:999px;background:var(--accent);color:var(--bg);font-size:10px;font-weight:800;letter-spacing:.04em;vertical-align:middle}
+.txDateRow,.paControls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.txDateRow label,.paControls label{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.txDateRow input,.paControls input,.paControls select{min-height:38px;padding:6px 10px;font-size:13px;width:auto}
+.paRow{display:grid;grid-template-columns:76px 1fr auto;gap:4px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+.paRow small{grid-column:1/-1;margin:0}
+.paBar{height:8px;background:var(--line);border-radius:999px;overflow:hidden;display:block}
+.paBar i{display:block;height:100%;background:var(--accent);border-radius:inherit}
+.paSplit{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px}
+.paSplit h3{margin:0 0 6px;font-size:14px}
+@media(max-width:760px){.impStats,.paTotals{grid-template-columns:1fr 1fr}.paSplit{grid-template-columns:1fr}}
 .batchWarn{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--shade);margin:8px 0;font-size:12px}
 .batchWarn p{margin:4px 0}
 .recurringCard{margin:16px 0}
@@ -428,3 +514,10 @@ button.budgetRow{border:0;border-radius:0;border-bottom:1px solid var(--line)}
  .accountMenu>summary{max-width:130px;padding:4px 8px 4px 4px}
  .obActions button{flex:1}
 }
+
+/* The long-term loan illustration spans the full card at every screen width. */
+.loanScenario .paths{grid-template-columns:minmax(0,1fr)}
+.loanScenario .goalPath{display:block;max-width:440px;width:100%;margin:10px auto}
+.loanScenario .arrival small{display:block;margin-top:4px}
+.loanScenario .schedule{max-width:760px;margin:10px auto 0}
+.loanScenario .planOptions select{min-width:68px}
