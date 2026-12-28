@@ -1,4 +1,5 @@
-import {planner,changePlanner,goalFacts,resetPlanner,goalEntries} from './goal-planner.js'
+import {planner,changePlanner,goalFacts,goalSnapshot,resetPlanner,goalEntries} from './goal-planner.js'
+import {localModelHint,generateInsights,renderInsightsLoading,renderInsightsOutput,buildDeterministicSummary} from './ai-insights.js'
 import {sortBudgetRows,exhaustedBudgets,budgetProgress} from './budget-display.js'
 import {corpus,selectCorpus,resetCorpus} from './corpus.js'
 import {labels,presets,highlights,tilesFor} from './profiles.js'
@@ -6,7 +7,7 @@ import {circle,newBook,move} from './circle.js'
 let book=newBook(true),perRole={},topic='',person=''
 import {finances,fields,scenario,classify,panel,buckets} from './household.js'
 import {setup,personal,preferences,switchRole,savedGoals,setAuthContext,resetPersonalState,openOnboarding,getLedgerState,removeStatementById,consumeImportNotice} from './personal.js'
-import {journey,changePlan,resetJourney,loanTimeline} from "./journey.js"
+import {journey,changePlan,resetJourney,loanTimeline,loanScenario,getLoanScenarioState} from "./journey.js"
 import {compareSpend,comparisonText} from './comparison.js'
 import {renderRecurringCard,loadMerchantRules,saveMerchantRule,resetMerchantRules,listMerchantRules,deleteMerchantRule,buildReconciledCsv} from './insights.js'
 import {estimateIncomeContext,suggestScaledLimits,analyzeCashflowImpact,renderAdaptiveCard} from './adaptive.js'
@@ -585,24 +586,62 @@ function briefText(){
  const s=summary
  return label(month)+' · '+current.length+' records. Receipts excluding corpus draws '+rupees(funds.total-funds.funds[3])+', corpus withdrawals '+rupees(funds.funds[3])+', spending '+rupees(s.actualSpending)+', refunds counted '+rupees(s.refunds)+'. '+matches.filter(m=>status(m)==='Pending').length+' matches awaiting review. '+comparisonText(compareSpend(all,month,s.actualSpending,1),label,rupees)+'.'
 }
+function buildInsightsContext(){
+ const s=summary||{actualSpending:0,refunds:0}
+ const pendingMatches=matches.filter(m=>status(m)==='Pending').length
+ const cmp=compareSpend(all,month,s.actualSpending,1)
+ if(!goalSnapshot())planner(plannerInput())
+ const snap=goalSnapshot()
+ const ln=getLoanScenarioState()
+ return {
+  spending:{
+   monthLabel:label(month),
+   recordCount:current.length,
+   actualSpending:s.actualSpending,
+   refunds:s.refunds,
+   pendingMatches,
+   comparison:comparisonText(cmp,label,rupees)
+  },
+  surplus:snap?.surplus,
+  goals:snap?.goals,
+  loan:loanScenario(ln.type,ln.years,ln.pace)
+ }
+}
 function localBrief(){
- return '<article class="brief"><div class="bar"><h2>Monthly summary</h2><button id="localAI">Summarise on device</button></div><p>'+esc(briefText())+'</p><small id="localResult" role="status">Calculated locally · No cloud AI calls</small></article>'
+ return '<article class="brief"><div class="bar"><h2>Monthly summary &amp; AI insights</h2><button type="button" id="localAI" class="aiActionBtn">Generate AI Insights</button></div><p>'+esc(briefText())+'</p><small class="aiHint">'+esc(localModelHint())+'</small><div id="localResult" class="aiOutput" role="status" aria-live="polite"></div></article>'
 }
 document.addEventListener('click',async e=>{
- if(!['localAI','goalAI'].includes(e.target.id))return
- const b=e.target,goal=b.id==='goalAI',box=$(goal?'goalAIResult':'localResult')
+ const b=e.target.closest('button')
+ if(!b||!['localAI','goalAI','loanAI'].includes(b.id))return
+ if(b.disabled)return
+ const box=$(b.id==='goalAI'?'goalAIResult':b.id==='loanAI'?'loanAIResult':'localResult')
+ if(!box)return
+ const scope=b.id==='localAI'?'monthly':b.id==='loanAI'?'loan':'goals'
+ const origText=b.textContent
  b.disabled=true
- let session
+ b.setAttribute('aria-busy','true')
+ b.textContent='Generating…'
+ box.innerHTML=renderInsightsLoading('Generating AI insights on this device…')
  try{
-  if(!globalThis.LanguageModel||await LanguageModel.availability()!=='available'){
-    box.textContent='No ready browser model. The calculated summary above stays available without any model downloads.';return
-  }
-  box.textContent='Drafting on this device…'
-  session=await LanguageModel.create()
-  const result=await session.prompt(goal?'Rewrite these calculated budgeting scenario facts in up to three short English sentences. Preserve numbers, explicitly say this is an illustration, and add no advice, transactions, investment recommendations, debt actions, predictions or facts. '+goalFacts():'Rewrite the following monthly facts in two short English sentences. Preserve INR amounts, add no advice, predictions or facts. '+briefText())
-  box.textContent='On-device draft · Verify against the totals. '+result
- }catch{box.textContent='On-device model unavailable. Use the calculated summary above.'}
- finally{session?.destroy();b.disabled=false}
+  const context=buildInsightsContext()
+  const result=await generateInsights({scope,context,formatMoney:rupees})
+  box.innerHTML=renderInsightsOutput(result)
+ }catch(err){
+  const fb=buildDeterministicSummary(buildInsightsContext(),rupees)
+  box.innerHTML=renderInsightsOutput({
+   source:'calculated-fallback',
+   badge:'Calculated summary · Deterministic fallback',
+   status:'error',
+   reason:'Unable to run on-device AI insights. Showing calculated summary fallback.',
+   error:String(err?.message||'Unexpected error').slice(0,140),
+   text:fb.plainText,
+   sections:fb.sections
+  })
+ }finally{
+  b.disabled=false
+  b.removeAttribute('aria-busy')
+  b.textContent=origText
+ }
 })
 function clearExpiryTimer(){if(expiryTimer){clearTimeout(expiryTimer);expiryTimer=null}}
 function scheduleExpiryTimer(){

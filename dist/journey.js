@@ -1,5 +1,7 @@
+import {localModelHint} from './ai-insights.js'
 let character='Family',extra=0,loanScenarioType='home',loanScenarioYears=25,loanScenarioPace=100
 export function resetJourney(){character='Family';extra=0;loanScenarioType='home';loanScenarioYears=25;loanScenarioPace=100}
+export function getLoanScenarioState(){return {type:loanScenarioType,years:loanScenarioYears,pace:loanScenarioPace}}
 export function changePlan(field,value){
  if(field==='avatar')character=value
  if(field==='extraEmi')extra=Number(value)
@@ -130,7 +132,7 @@ export function loanTimeline(f){
  <div class="arrival">Original completion <b>${s.originalDue}</b><br>Scenario completion <b>${s.projectedDue}</b><small> ${delta===0?'On original schedule':Math.abs(delta)+' months '+(delta>0?'later':'earlier')}</small></div>
  <div class="schedule"><div class="bar"><b>Tracking started</b><b>${s.start}</b></div><div class="bar today"><b>Illustration snapshot</b><b>${s.snapshot}</b></div>
  <div class="columns"><span>Paid</span><span>Planned milestone</span><span>Status</span></div><ol>${s.milestones.map(m=>`<li class="${m.reached?'reached':''}"><b>${m.pct}%</b><span>${m.date}</span><span>${m.reached?'Reached':'Planned'}</span></li>`).join('')}</ol>
- </div><small>Illustrative monthly principal: ${f(Math.round(s.principalPerMonth))}. No interest, fees, taxes, lender rules or real payments are modeled. Home-loan terms: 20–30 years; other loan terms: 1–10 years. Projections outside the range are labelled, never silently capped.</small></section></div></article>`
+ </div><small>Illustrative monthly principal: ${f(Math.round(s.principalPerMonth))}. No interest, fees, taxes, lender rules or real payments are modeled. Home-loan terms: 20–30 years; other loan terms: 1–10 years. Projections outside the range are labelled, never silently capped.</small></section></div><div class="gp-ai"><div class="gp-aiRow"><button type="button" id="loanAI" class="aiActionBtn">Generate AI Insights</button><small class="aiHint">${localModelHint()}</small></div><div id="loanAIResult" class="aiOutput" role="status" aria-live="polite"></div></div></article>`
 }
 function goalPath(name,pct,previous,planned){
  const x=n=>34+1.85*n

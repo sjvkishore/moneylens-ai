@@ -61,9 +61,11 @@ export function buildPlan(goals,monthly,base,horizon=12){
  }
  return {budget,rows,completion}
 }
-let ctx='',share=50,overrides={},periods=12,scenarioFacts=''
-export function resetPlanner(){ctx='';share=50;overrides={};periods=12;scenarioFacts=''}
+import {localModelHint} from './ai-insights.js'
+let ctx='',share=50,overrides={},periods=12,scenarioFacts='',lastSnapshot=null
+export function resetPlanner(){ctx='';share=50;overrides={};periods=12;scenarioFacts='';lastSnapshot=null}
 export function goalFacts(){return scenarioFacts}
+export function goalSnapshot(){return lastSnapshot?{...lastSnapshot,goals:lastSnapshot.goals?{...lastSnapshot.goals,items:[...lastSnapshot.goals.items]}:undefined}:null}
 const options=(list,value)=>list.map(v=>'<option value="'+esc(v)+'" '+(String(v)===String(value)?'selected':'')+'>'+esc(v)+'</option>').join('')
 export function planner(input){
  const {all,accounts,month,role,demo,screen}=input
@@ -88,6 +90,32 @@ export function planner(input){
  const segments=goals.map((g,i)=>({name:g.name,value:first.parts[i],color:colors[i%colors.length]})).concat({name:'Unassigned',value:first.left,color:'#69798b'}).filter(g=>g.value>0)
  const allocation=monthly&&segments.length?'<div class="gp-allocation" role="img" aria-label="Next month scenario allocation">'+segments.map(g=>'<i style="width:'+100*g.value/monthly+'%;background:'+g.color+'"></i>').join('')+'</div><div class="gp-legend">'+segments.map(g=>'<span><i style="background:'+g.color+'"></i>'+esc(g.name)+' · '+money(g.value)+'</span>').join('')+'</div>':''
  scenarioFacts='Illustrative scenario, not a recommendation. '+trend+' Recorded average surplus INR '+avg+'. Scenario monthly allocation INR '+monthly+'. Next month assigned INR '+assigned+', unassigned INR '+first.left+'. '+horizonCovered+' of '+goals.length+' tracked goals covered within '+periods+' months. '+dueMissed+' goals with deadlines within the horizon are not covered by their deadlines.'
+ lastSnapshot={
+  surplus:{
+   hasHistory:known.length>0,
+   avg,
+   latest:latest?latest.free:0,
+   share,
+   monthly,
+   assigned,
+   unassigned:first.left,
+   trend,
+   incomplete:!continuous,
+   withdrawalsExcluded:known.some(d=>d.withdrawals)
+  },
+  goals:{
+   total:goals.length,
+   periods,
+   horizonCovered,
+   dueMissed,
+   items:goals.map((g,i)=>({
+    name:g.name,
+    gap:g.gap,
+    progress:g.gap===0?100:Math.max(0,Math.min(100,Math.round((1-g.gap/Math.max(g.target,g.gap))*100))),
+    eta:p.completion[i]==='Complete'?'Already covered':p.completion[i]?monthName(p.completion[i]):'Beyond '+periods+'-month scenario'
+   }))
+  }
+ }
  const sourceText=actualGoals?'Uses saved goals and any explicitly labelled examples.':demo?'Illustrative goals from the current demo profile.':'No saved eligible goals yet.'
  const row=(r)=>'<tr><th>'+monthName(r.month)+'</th>'+r.parts.map(v=>'<td>'+money(v)+'</td>').join('')+'<td>'+money(r.left)+'</td></tr>'
  let endText=known.length?'Average recorded surplus '+money(avg)+' across '+known.length+' month'+(known.length===1?'':'s')+'. Latest month '+money(latest.free)+'.':'No recorded surplus history.'
@@ -105,7 +133,7 @@ export function planner(input){
  '<div class="gp-trend"><b>Surplus & goal outlook</b><p>'+esc(trend)+' '+(goals.length?esc(horizonCovered+' of '+goals.length+' goals covered within '+periods+' months. '+dueMissed+' projected to miss a target date within this horizon.'):'Add a goal to estimate its timeline.')+'</p></div>'+
  '<div class="gp-controls"><label>Share of surplus estimate <select id="gpShare" aria-label="Goal planning share">'+options([0,10,25,50,75,100],share)+'</select>%</label><label>Scenario horizon <select id="gpHorizon" aria-label="Goal planning horizon">'+options([3,6,12],periods)+'</select> months</label></div>'+
  (!goals.length?'<p>Add a savings, reserve or debt reduction tracking goal with a target amount and current balance to see a budget scenario.</p>'+(role==='Family'?'<button data-view="Family">Add family goals</button>':'<button data-pane="goals">Add goal</button>')+'':allocation+'<div class="gp-goals">'+goals.map(goalCard).join('')+'</div><details><summary>Monthly allocation breakdown · '+monthName(first.month)+' – '+monthName(p.rows.at(-1).month)+'</summary><div class="gp-table"><table><thead><tr><th>Month</th>'+goals.map(g=>'<th>'+esc(g.name)+'</th>').join('')+'<th>Unassigned</th></tr></thead><tbody>'+p.rows.map(row).join('')+'</tbody></table></div></details>')+
- '<details><summary>How this scenario works</summary><p>The estimate uses the smaller of latest and average recorded surplus over up to three months, excluding corpus withdrawals. It is based on available records, not a verified bank balance; check incomplete statements, essential bills and irregular expenses before choosing your share. Choose the share you wish to model. High priority comes before normal and low. Within each priority, earlier deadlines come first. Remaining money is allocated in the same order and no goal receives more than its gap. Amounts are rounded down to whole rupees for planning. The schedule starts after the selected month and uses current saved balances. Goals without a deadline use a 12-month illustration. Existing savings contributions are not added again. Debt tracking assumes hypothetical reductions only, with no interest, fees or lender rules. This is a planning illustration and does not change any goal or move funds.</p></details><small>Calculated locally from goal priorities and recorded data. No paid AI calls. I’m not a financial advisor.</small><div class="gp-ai"><button id="goalAI">Explain this scenario on device</button><small id="goalAIResult" role="status">Optional, if your browser has an available local language model.</small></div></article>'
+ '<details><summary>How this scenario works</summary><p>The estimate uses the smaller of latest and average recorded surplus over up to three months, excluding corpus withdrawals. It is based on available records, not a verified bank balance; check incomplete statements, essential bills and irregular expenses before choosing your share. Choose the share you wish to model. High priority comes before normal and low. Within each priority, earlier deadlines come first. Remaining money is allocated in the same order and no goal receives more than its gap. Amounts are rounded down to whole rupees for planning. The schedule starts after the selected month and uses current saved balances. Goals without a deadline use a 12-month illustration. Existing savings contributions are not added again. Debt tracking assumes hypothetical reductions only, with no interest, fees or lender rules. This is a planning illustration and does not change any goal or move funds.</p></details><small>Calculated locally from goal priorities and recorded data. No paid AI calls. I’m not a financial advisor.</small><div class="gp-ai"><div class="gp-aiRow"><button type="button" id="goalAI" class="aiActionBtn">Generate AI Insights</button><small class="aiHint">'+esc(localModelHint())+'</small></div><div id="goalAIResult" class="aiOutput" role="status" aria-live="polite"></div></div></article>'
 }
 export function changePlanner(t){
  if(t.id==='gpShare'&&[0,10,25,50,75,100].includes(+t.value))share=+t.value
