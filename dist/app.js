@@ -377,7 +377,8 @@ function render(){
  const family=()=>['Family','Retired'].includes(role)?(role==='Family'?'<article><h2>Combined family finances</h2><div class="roleLead">'+tilesFor(role,funds,summary.actualSpending).map(([name,value])=>'<div><span>'+esc(name)+'</span><b>'+rupees(value)+'</b></div>').join('')+'</div></article>':'<div class="homeActions"><button data-view="BudgetSettings">Set limits & starting corpus</button></div>')+circle(funds,role,month,book,preferences(),demo,combinedFamily()):'<article><h2>Family overview</h2><p>Choose Family in your financial profile to see consolidated member tracking and shared goals.</p><button id="familySwitch">Open family profile</button></article>'
  const sources=()=>{const rs=listMerchantRules();return '<article class="sources"><div><h2>Alert sources &amp; export</h2><p>'+esc([...new Set(current.map(t=>t.source))].join(' · '))+'</p><div class="actions"><button data-pane="import">Add statement</button><button type="button" id="exportCsv">Export reconciled CSV</button></div>'+(rs.length?'<div class="ruleList"><small>Saved merchant rules ('+rs.length+')</small>'+rs.map(r=>'<span class="ruleChip">'+esc(r.merchant)+' → '+esc(r.category)+' <button type="button" data-del-rule="'+esc(r.merchant)+'" aria-label="Remove rule">×</button></span>').join('')+'</div>':'')+'</div><div><h2>Merchant classifier</h2><div class="samples"><button data-example="UPI SWIGGY BLR">Swiggy</button><button data-example="POS MYNTRA">Myntra</button></div><input id="merchant" aria-label="Merchant description" placeholder="Try UPI SWIGGY BLR"><p id="prediction" aria-live="polite"></p></div></article>'}
  const ledgerView=()=>'<article>'+(drill?'<button id="clear">'+esc(drill.name)+' ×</button>':'')+txFilters()+'<div class="actions"><input id="search" aria-label="Search" placeholder="Search alerts" value="'+esc(search)+'"><select id="filter" aria-label="Type"><option value="">All types</option>'+Object.entries(KIND_LABEL).map(([k,v])=>'<option value="'+k+'" '+(k===filter?'selected':'')+'>'+v+'</option>').join('')+'</select><button type="button" id="exportCsv">Export CSV</button></div><div id="ledger">'+ledger()+'</div></article>'
- const content=view==='Overview'?overview(months):view==='Spending'?allocation()+(!demo?adaptiveSection('spending'):'')+trend(prev)+renderRecurringCard(all,rupees)+(role==='Student'?highlights(role,funds,month,all):'')+lens(prev)+waterfall().replace('<article','<article id="breakdown"'):view==='Goals'?(demo&&role==='Salaried'?journey(cashReport(all,accounts,month,false),month,rupees):'')+planner(plannerInput())+loanTimeline(rupees)+adaptiveSection('goals')+(role!=='Family'&&(!demo||savedGoals().length)?personal(demo,funds.spent,month,'Goals'):''):view==='Family'?family():view==='Profile'?personal(demo,funds.spent,month,'Profile')+renderStatementHistoryCard(getLedgerState())+sources()+'<article><button id="reset">Reset edits</button>'+(undo?'<button id="undo">Undo last match</button>':'')+'</article>':view==='BudgetSettings'?'<button data-view="Spending">Back to spending</button>'+settings():view==='Year'?yearView():view==='Review'?review():ledgerView()
+ const availableSurplus=Math.max(0,(funds?.total||0)-(summary?.actualSpending||0))
+ const content=view==='Overview'?overview(months):view==='Spending'?allocation()+(!demo?adaptiveSection('spending'):'')+trend(prev)+renderRecurringCard(all,rupees)+(role==='Student'?highlights(role,funds,month,all):'')+lens(prev)+waterfall().replace('<article','<article id="breakdown"'):view==='Goals'?(demo&&role==='Salaried'?journey(cashReport(all,accounts,month,false),month,rupees):'')+planner(plannerInput())+loanTimeline(rupees,availableSurplus)+adaptiveSection('goals')+(role!=='Family'&&(!demo||savedGoals().length)?personal(demo,funds.spent,month,'Goals'):''):view==='Family'?family():view==='Profile'?personal(demo,funds.spent,month,'Profile')+renderStatementHistoryCard(getLedgerState())+sources()+'<article><button id="reset">Reset edits</button>'+(undo?'<button id="undo">Undo last match</button>':'')+'</article>':view==='BudgetSettings'?'<button data-view="Spending">Back to spending</button>'+settings():view==='Year'?yearView():view==='Review'?review():ledgerView()
  let headingTag=demo?'SYNTHETIC DEMO':isSample?'SYNTHETIC · SAMPLE CSV':'LOCAL STATEMENTS'
  if(authMode==='guest')headingTag='GUEST · '+headingTag+(demo?' (UNAUTHENTICATED)':'')
  const welcomeBar=welcomeMsg&&authMode==='authenticated'?`<div class="welcomeBanner" role="status"><span>${esc(welcomeMsg)}</span><button type="button" id="dismissWelcome" class="authLinkBtn">Dismiss</button></div>`:''
@@ -386,6 +387,7 @@ function render(){
  document.querySelector('footer').textContent=authMode==='guest'?(demo?'Guest synthetic demo (not signed in) · No bank accounts connected.':isSample?'Guest · Synthetic sample CSV · No bank accounts connected. Review all matches before using totals.':'Guest · Synthetic sample only.'):(demo?'Synthetic demo · Signed in as '+authSession.email+' · No bank accounts connected.':isSample?'Synthetic sample CSV · Signed in · No bank accounts connected. Review all matches before relying on them.':'Local statements · Signed in · INR · Check recognised totals before relying on them.')
  $('month').hidden=view==='Year'
   if($('day'))updateDay()
+  updateScrollNav()
 
 }
 $('screen').onsubmit=e=>{
@@ -411,10 +413,33 @@ $('screen').onsubmit=e=>{
   render()
 }
 $('screen').oninput=e=>{
-  if(e.target.id==='day')updateDay()
-  if(e.target.id==='search'){search=e.target.value;$('ledger').innerHTML=ledger()}
-  if(e.target.id==='merchant'){
-    const p=predict(e.target.value)
+  const t=e.target
+  if(t.id==='day')updateDay()
+  if(t.id==='gpShare'||t.id==='gpHorizon'){
+    const id=t.id
+    changePlanner(t)
+    const card=t.closest('.goalPlanner')
+    if(card)card.outerHTML=planner(plannerInput())
+    document.getElementById(id)?.focus({preventScroll:true})
+    return
+  }
+  if(t.id==='extraEmi'||t.id==='loanScenarioExtra'||t.id==='loanScenarioRate'){
+    const id=t.id
+    changePlan(id,t.value)
+    if(id==='extraEmi'){
+      const box=t.closest('.journey')
+      if(box&&demo&&role==='Salaried')box.outerHTML=journey(cashReport(all,accounts,month,false),month,rupees)
+    }else{
+      const box=t.closest('.loanScenario')
+      const avail=Math.max(0,(funds?.total||0)-(summary?.actualSpending||0))
+      if(box)box.outerHTML=loanTimeline(rupees,avail)
+    }
+    document.getElementById(id)?.focus({preventScroll:true})
+    return
+  }
+  if(t.id==='search'){search=t.value;$('ledger').innerHTML=ledger()}
+  if(t.id==='merchant'){
+    const p=predict(t.value)
     $('prediction').textContent=p.name?p.label+' · closest example: '+p.name:'No close match. Review manually.'
   }
 }
@@ -435,7 +460,7 @@ $('screen').onchange=e=>{
    document.getElementById(id)?.focus({preventScroll:true})
    return
   }
-  if(["avatar","extraEmi","loanScenarioType","loanScenarioYears","loanScenarioPace"].includes(t.id)){changePlan(t.id,t.value);render();$(t.id).focus({preventScroll:true});return}
+  if(["avatar","extraEmi","loanScenarioType","loanScenarioYears","loanScenarioPace","loanScenarioExtra","loanScenarioRate"].includes(t.id)){changePlan(t.id,t.value);render();$(t.id).focus({preventScroll:true});return}
   if(t.id==='shareCorpus'){book.show=t.checked;book.month=month;render();return}
   if(t.id==='paMode'||t.id==='paAccount'||t.id==='paStart'||t.id==='paEnd'){
    if(t.id==='paMode')paMode=t.value
@@ -496,6 +521,13 @@ $('screen').onclick=async e=>{
   const button=e.target.closest('button,[data-part]')
   if(!button)return
   const d=button.dataset
+  if(d.sliderTarget&&d.sliderValue!==undefined){
+    const targetId=d.sliderTarget,val=d.sliderValue
+    if(targetId==='gpShare'||targetId==='gpHorizon'){changePlanner({id:targetId,value:val});render()}
+    else{changePlan(targetId,val);render()}
+    document.getElementById(targetId)?.focus({preventScroll:true})
+    return
+  }
   if(button.id==='corpusScenarioReset'){selectCorpus({reset:true});button.closest('.corpusTrendCard').outerHTML=corpus(all,accounts,month,role,demo);document.getElementById('corpusScenarioReset')?.focus({preventScroll:true});return}
   if(d.cmonth||d.cfocus){
    selectCorpus(d)
@@ -663,6 +695,7 @@ function showAuthGate({notice='',error=''}={}){
  const gate=$('authScreen');gate.hidden=false
  gate.innerHTML=renderLoginScreen({clientId:googleClientId,notice:authNotice,error:authError,origin:location.origin,busy:authBusy})
  renderAccountHeader()
+ updateScrollNav()
  const copy=$('authCopyOrigin')
  if(copy)copy.onclick=async()=>{try{await navigator.clipboard.writeText(location.origin);copy.textContent='Copied'}catch{copy.textContent='Select above'}}
  const loadBtn=$('authLoadClient')
@@ -755,6 +788,23 @@ function switchAccount(){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkSessionExpiry()})
 window.addEventListener('focus',()=>checkSessionExpiry())
+function updateScrollNav(){
+  const nav=$('scrollNav'),topBtn=$('scrollTopBtn'),botBtn=$('scrollBottomBtn')
+  if(!nav||!topBtn||!botBtn)return
+  const doc=document.documentElement
+  const maxScroll=Math.max(0,doc.scrollHeight-window.innerHeight)
+  const show=authMode!=='gate'&&maxScroll>240
+  nav.hidden=!show
+  if(!show)return
+  const y=window.scrollY||doc.scrollTop||0
+  topBtn.disabled=y<80
+  botBtn.disabled=y>=maxScroll-80
+}
+const smoothBehavior=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'
+$('scrollTopBtn')?.addEventListener('click',()=>window.scrollTo({top:0,behavior:smoothBehavior()}))
+$('scrollBottomBtn')?.addEventListener('click',()=>window.scrollTo({top:document.documentElement.scrollHeight,behavior:smoothBehavior()}))
+window.addEventListener('scroll',()=>updateScrollNav(),{passive:true})
+window.addEventListener('resize',()=>updateScrollNav(),{passive:true})
 setup(render,(data,bankList,meta={})=>{
  if(checkSessionExpiry()||authMode==='gate')return
  if(authMode==='guest'&&data&&!data.every(t=>t.source==='Sample CSV'))return

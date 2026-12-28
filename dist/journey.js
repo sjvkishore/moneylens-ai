@@ -1,11 +1,14 @@
-let character='Family',extra=0,loanScenarioType='home',loanScenarioYears=25,loanScenarioPace=100
-export function resetJourney(){character='Family';extra=0;loanScenarioType='home';loanScenarioYears=25;loanScenarioPace=100}
+import {renderSlider,renderBeforeAfter} from './sliders.js'
+let character='Family',extra=0,loanScenarioType='home',loanScenarioYears=25,loanScenarioPace=100,loanScenarioExtra=0,loanScenarioRate=8.5
+export function resetJourney(){character='Family';extra=0;loanScenarioType='home';loanScenarioYears=25;loanScenarioPace=100;loanScenarioExtra=0;loanScenarioRate=8.5}
 export function changePlan(field,value){
  if(field==='avatar')character=value
- if(field==='extraEmi')extra=Number(value)
- if(field==='loanScenarioType'){loanScenarioType=value==='other'?'other':'home';loanScenarioYears=loanScenarioType==='home'?25:5}
+ if(field==='extraEmi')extra=Math.max(0,Math.round(Number(value)||0))
+ if(field==='loanScenarioType'){loanScenarioType=value==='other'?'other':'home';loanScenarioYears=loanScenarioType==='home'?25:5;loanScenarioRate=loanScenarioType==='home'?8.5:12;loanScenarioExtra=0}
  if(field==='loanScenarioYears')loanScenarioYears=Number(value)
  if(field==='loanScenarioPace')loanScenarioPace=Number(value)
+ if(field==='loanScenarioExtra')loanScenarioExtra=Math.max(0,Math.round(Number(value)||0))
+ if(field==='loanScenarioRate')loanScenarioRate=Math.max(1,Math.min(24,Number(value)||8.5))
 }
 function sampleBalances(report,month){
  const m=+month.slice(-2), date=i=>new Date(2026,i-1,1).toLocaleDateString('en-IN',{month:'short',year:'numeric'})
@@ -82,8 +85,17 @@ export function journey(report,month,f){
  return `<article class="journey"><div class="bar"><h2>Debt & goals</h2><small>${date(m)} · Sample plan</small></div>
  <p>Of ${f(report.base)} in salary, ${f(invest)} went to investments, ${f(deposit)} to savings and ${f(emi)} to the loan.</p>
  <div class="planOptions"><label>Show my journey as <select id="avatar">${['Woman','Man','Family'].map(v=>`<option ${character===v?'selected':''}>${v}</option>`).join('')}</select></label>
- <label>Monthly EMI scenario <select id="extraEmi">${[0,1000,2000,3000].map(v=>`<option value="${v}" ${extra===v?'selected':''}>${f(emi+v)} ${v?'(+'+f(v)+')':'(current)'}</option>`).join('')}</select></label>
- <small>${extra?'From '+date(m+1)+', '+f(extra)+' per month moves from home savings to loan principal until payoff.':'Try a higher EMI to see how redirecting home savings affects both dates.'} Emergency savings stay separate.</small></div>
+ ${renderSlider({
+  id:'extraEmi',
+  label:'Extra monthly EMI payment',
+  value:extra,min:0,max:Math.max(5000,Math.round(invest/500)*500),step:500,
+  valueText:f(emi+extra)+(extra?' (+'+f(extra)+')':' (current)'),
+  minLabel:f(emi),maxLabel:f(emi+Math.max(5000,Math.round(invest/500)*500)),
+  hint:extra?'Redirects '+f(extra)+'/mo from home savings to loan principal until payoff. Emergency fund stays separate.':'Slide to see how extra monthly principal shortens loan payoff vs. home deposit.',
+  suggestedValue:Math.min(Math.max(5000,Math.round(invest/500)*500),Math.max(500,Math.round(Math.min(invest*0.3,3000)/500)*500)),
+  suggestedLabel:'+'+f(Math.max(500,Math.round(Math.min(invest*0.3,3000)/500)*500))+'/mo',
+  ariaLabel:'Monthly EMI extra payment'
+ })}</div>
  <div class="paths">${track('Debt-free',debt,240000,42,'var(--accent)',f(emi)+' EMI includes '+f(1600-m*25)+' interest and '+f(emi-1600+m*25)+' principal.'+(m===9?' New borrowing of ₹15,000 increased debt.':''),true)}
  ${track('Home deposit',home,300000,33,'var(--house)',f(invest)+' invested this month. This tracks contributions only.')}
  ${track('Emergency fund',reserve,150000,24,'var(--reserve)',f(deposit)+' deposited.'+(m===12?' A ₹12,000 withdrawal reduced the balance.':''))}</div>
@@ -98,7 +110,58 @@ const destinations={
 destinations['Home loan']=destinations['Home deposit']
 destinations['Other loan']=destinations['Debt-free']
 
-// Independent synthetic principal-only loan illustration. No real loan values are altered.
+// Standard reducing-balance amortization simulator for home & other loans.
+export function simulateLoanAmortization({principal=5000000,annualRate=8.5,tenureMonths=300,elapsedMonths=12,extraMonthly=0}={}){
+ const P=Math.max(1,Number(principal)||5000000)
+ const n=Math.max(12,Math.round(Number(tenureMonths)||300))
+ const r=Math.max(0,Number(annualRate)||0)/1200
+ const emi=r>0?(P*r*Math.pow(1+r,n))/(Math.pow(1+r,n)-1):(P/n)
+ const run=(extra,startElapsed)=>{
+  let bal=P,elapsedPaid=0,monthsElapsed=0
+  const maxSteps=n+600
+  for(let i=1;i<=startElapsed&&bal>0.01;i++){
+   const interest=bal*r
+   const prin=Math.min(bal,emi-interest)
+   bal=Math.max(0,bal-prin)
+   elapsedPaid+=prin
+   monthsElapsed=i
+  }
+  const balanceAtSnapshot=bal
+  let remainingInterest=0,remainingMonths=0
+  while(bal>0.01&&remainingMonths<maxSteps){
+   const interest=bal*r
+   const prin=Math.min(bal,emi-interest+Math.max(0,extra))
+   bal=Math.max(0,bal-prin)
+   remainingInterest+=interest
+   remainingMonths++
+  }
+  return {balanceAtSnapshot,elapsedPaid,remainingInterest,remainingMonths,monthsElapsed}
+ }
+ const snap=Math.min(n-1,Math.max(0,Math.round(Number(elapsedMonths)||0)))
+ const base=run(0,snap)
+ const sim=run(Math.max(0,Number(extraMonthly)||0),snap)
+ const monthsSaved=Math.max(0,base.remainingMonths-sim.remainingMonths)
+ const interestSaved=Math.max(0,base.remainingInterest-sim.remainingInterest)
+ return {
+  principal:P,
+  annualRate:Number(annualRate)||0,
+  tenureMonths:n,
+  elapsedMonths:snap,
+  emi:Math.round(emi),
+  extraMonthly:Math.max(0,Number(extraMonthly)||0),
+  principalRepaid:Math.round(base.elapsedPaid),
+  outstandingBalance:Math.round(base.balanceAtSnapshot),
+  principalRepaidPct:Math.round((base.elapsedPaid/P)*1000)/10,
+  baseRemainingMonths:base.remainingMonths,
+  simRemainingMonths:sim.remainingMonths,
+  monthsSaved,
+  baseRemainingInterest:Math.round(base.remainingInterest),
+  simRemainingInterest:Math.round(sim.remainingInterest),
+  interestSaved:Math.round(interestSaved)
+ }
+}
+
+// Independent synthetic principal-only + reducing-balance loan illustration. No real loan values are altered.
 export function loanScenario(type='home',years=25,pace=100){
  const home=type!=='other',min=home?20:1,max=home?30:10
  const term=Math.max(min,Math.min(max,Math.round(Number(years)|| (home?25:5))))
@@ -113,24 +176,70 @@ export function loanScenario(type='home',years=25,pace=100){
   projectedDue:projected>max*12?'Beyond '+max+'-year model':projected<min*12?'Before '+min+'-year model':monthLabel(projected),
   milestones:[25,50,75,100].map(pct=>({pct,date:monthLabel(Math.ceil(months*pct/100)),reached:paid>=principal*pct/100}))}
 }
-export function loanTimeline(f){
+const fmtDuration=mo=>{
+ const m=Math.max(0,Math.round(mo))
+ const y=Math.floor(m/12),rem=m%12
+ if(!y)return rem+' mo'
+ return rem?`${y}y ${rem}m`:`${y} yr${y===1?'':'s'}`
+}
+export function loanTimeline(f,availableSurplus=0){
  const s=loanScenario(loanScenarioType,loanScenarioYears,loanScenarioPace)
  const name=s.type==='home'?'Home loan':'Other loan'
- const delta=s.projected-s.months
+ const maxExtra=s.type==='home'?50000:15000
+ const stepExtra=s.type==='home'?1000:500
+ const clampedExtra=Math.min(maxExtra,Math.max(0,loanScenarioExtra))
+ const sim=simulateLoanAmortization({principal:s.principal,annualRate:loanScenarioRate,tenureMonths:s.months,elapsedMonths:s.elapsed,extraMonthly:clampedExtra})
+ const suggestedExtra=availableSurplus>0?Math.min(maxExtra,Math.max(stepExtra,Math.round((availableSurplus*0.25)/stepExtra)*stepExtra)):(s.type==='home'?5000:1000)
  const opts=(values,selected)=>values.map(v=>`<option value="${v}" ${v===selected?'selected':''}>${v}</option>`).join('')
- const pct=Math.min(100,Math.round(s.progress))
- return `<article class="journey loanScenario"><div class="bar"><h2>Long-term loan journey</h2><small>Illustrative · not linked to transactions</small></div>
- <p>Explore a fictional principal-only loan with milestone dates, without changing any of your actual loans.</p>
- <div class="planOptions"><label>Loan type<select id="loanScenarioType"><option value="home" ${s.type==='home'?'selected':''}>Home loan</option><option value="other" ${s.type==='other'?'selected':''}>Other loan</option></select></label>
- <label>Original term (years)<select id="loanScenarioYears">${opts(Array.from({length:s.max-s.min+1},(_,i)=>s.min+i),s.term)}</select></label>
- <label>Future principal pace (%)<select id="loanScenarioPace">${opts([80,100,120],s.speed)}</select></label></div>
+ const pct=sim.principalRepaidPct
+ const monthLabel=n=>new Date(Date.UTC(2026,n,1)).toLocaleDateString('en-IN',{month:'short',year:'numeric',timeZone:'UTC'})
+ const baseEnd=monthLabel(s.elapsed+sim.baseRemainingMonths)
+ const simEnd=monthLabel(s.elapsed+sim.simRemainingMonths)
+ return `<article class="journey loanScenario"><div class="bar"><h2>Long-term loan simulator</h2><small>Illustrative · not linked to transactions</small></div>
+ <p>Simulate reducing-balance EMI, principal repaid %, outstanding balance, and how extra monthly payments cut both tenure and total interest.</p>
+ <div class="planOptions">
+  <label>Loan type<select id="loanScenarioType"><option value="home" ${s.type==='home'?'selected':''}>Home loan</option><option value="other" ${s.type==='other'?'selected':''}>Other loan</option></select></label>
+  <label>Original term (years)<select id="loanScenarioYears">${opts(Array.from({length:s.max-s.min+1},(_,i)=>s.min+i),s.term)}</select></label>
+  <label>Future principal pace (%)<select id="loanScenarioPace">${opts([80,100,120],s.speed)}</select></label>
+ </div>
+ <div class="gp-controls">
+  ${renderSlider({
+   id:'loanScenarioRate',
+   label:'Illustrative interest rate (p.a.)',
+   value:loanScenarioRate,min:6,max:16,step:0.25,
+   valueText:loanScenarioRate.toFixed(2)+'%',
+   minLabel:'6%',maxLabel:'16%',
+   hint:'Assumed fixed annual rate for illustration only.',
+   ariaLabel:'Loan interest rate'
+  })}
+  ${renderSlider({
+   id:'loanScenarioExtra',
+   label:'Extra monthly payment',
+   value:clampedExtra,min:0,max:maxExtra,step:stepExtra,
+   valueText:f(clampedExtra)+'/mo',
+   minLabel:'₹0',maxLabel:f(maxExtra),
+   hint:'Applied directly to loan principal each month.',
+   suggestedValue:suggestedExtra,
+   suggestedLabel:f(suggestedExtra)+'/mo'+(availableSurplus>0?' (~25% of surplus)':' (example)'),
+   ariaLabel:'Extra monthly loan payment'
+  })}
+ </div>
+ ${renderBeforeAfter({
+  title:'Live before vs. after impact',
+  subtitle:clampedExtra>0?`Adding ${f(clampedExtra)}/mo extra principal`:'Move the extra payment slider to see savings',
+  items:[
+   {label:'Monthly payment',before:f(sim.emi),after:f(sim.emi+clampedExtra),delta:clampedExtra>0?'+'+f(clampedExtra)+'/mo principal':'Base EMI'},
+   {label:'Payoff time left',before:fmtDuration(sim.baseRemainingMonths)+' ('+baseEnd+')',after:fmtDuration(sim.simRemainingMonths)+' ('+simEnd+')',delta:sim.monthsSaved>0?'Save '+fmtDuration(sim.monthsSaved):'No tenure saved',deltaTone:sim.monthsSaved>0?'good':''},
+   {label:'Remaining interest',before:f(sim.baseRemainingInterest),after:f(sim.simRemainingInterest),delta:sim.interestSaved>0?'Save '+f(sim.interestSaved):'₹0 saved',deltaTone:sim.interestSaved>0?'good':''}
+  ]
+ })}
  <div class="paths"><section style="--tone:var(--accent)"><div class="bar"><strong>${name}</strong><b>${pct}% principal repaid</b></div>
- <div class="pathrow"><div><strong>${f(Math.round(s.remain))}</strong><small>Illustrative outstanding principal of ${f(s.principal)}</small></div></div>
- ${goalPath(name,pct,Math.round(s.progress*(s.elapsed-1)/s.elapsed),pct)}
- <div class="arrival">Original completion <b>${s.originalDue}</b><br>Scenario completion <b>${s.projectedDue}</b><small> ${delta===0?'On original schedule':Math.abs(delta)+' months '+(delta>0?'later':'earlier')}</small></div>
- <div class="schedule"><div class="bar"><b>Tracking started</b><b>${s.start}</b></div><div class="bar today"><b>Illustration snapshot</b><b>${s.snapshot}</b></div>
- <div class="columns"><span>Paid</span><span>Planned milestone</span><span>Status</span></div><ol>${s.milestones.map(m=>`<li class="${m.reached?'reached':''}"><b>${m.pct}%</b><span>${m.date}</span><span>${m.reached?'Reached':'Planned'}</span></li>`).join('')}</ol>
- </div><small>Illustrative monthly principal: ${f(Math.round(s.principalPerMonth))}. No interest, fees, taxes, lender rules or real payments are modeled. Home-loan terms: 20–30 years; other loan terms: 1–10 years. Projections outside the range are labelled, never silently capped.</small></section></div></article>`
+ <div class="pathrow"><div><strong>${f(sim.outstandingBalance)}</strong><small>Outstanding principal of ${f(sim.principal)} · Monthly EMI ${f(sim.emi)}</small></div></div>
+ ${goalPath(name,Math.min(100,Math.round(pct)),Math.max(0,Math.round(pct*0.9)),Math.min(100,Math.round(s.progress)))}
+ <div class="arrival">Original payoff <b>${baseEnd}</b><br>With extra payment <b>${simEnd}</b><small>${sim.monthsSaved===0?'On original schedule':fmtDuration(sim.monthsSaved)+' earlier · '+f(sim.interestSaved)+' interest saved'}</small></div>
+ <div class="schedule"><div class="bar"><b>Tracking started</b><b>${s.start}</b></div><div class="bar today"><b>Snapshot (${s.snapshot})</b><b>${f(sim.principalRepaid)} repaid</b></div>
+ <div class="columns"><span>Paid</span><span>Planned milestone</span><span>Status</span></div><ol>${s.milestones.map(m=>`<li class="${sim.principalRepaid>=sim.principal*m.pct/100?'reached':''}"><b>${m.pct}%</b><span>${m.date}</span><span>${sim.principalRepaid>=sim.principal*m.pct/100?'Reached':'Planned'}</span></li>`).join('')}</ol>
+ </div><small>Illustrative reducing-balance math (${loanScenarioRate.toFixed(2)}% p.a. fixed). Home-loan terms: 20–30 years; other loan terms: 1–10 years. Actual lender rules, prepayment charges, floating rates and taxes are not modeled.</small></section></div></article>`
 }
 function goalPath(name,pct,previous,planned){
  const x=n=>34+1.85*n

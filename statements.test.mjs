@@ -201,3 +201,45 @@ assert.equal(statementCheckStatus({debitMatch:true,creditMatch:null}),'partial')
 assert.equal(statementCheckStatus({debitMatch:true,creditMatch:true}),'passed')
 assert.equal(statementCheckStatus({debitMatch:false,creditMatch:true}),'mismatch')
 console.log('PASS V24 statement verification status distinguishes unavailable, partial, passed and mismatched checks')
+
+import {computeImportHealth} from './dist/statements.js'
+
+// Axis credit card PDF showing ₹8,221.90 due ONLY (no debit/credit totals) -> honestly Needs Review
+const axisDueOnly = parseLines([
+  'Axis Bank Credit Card Statement',
+  'Total Payment Due: 8,221.90 Dr',
+  '12/12/2026 SWIGGY BANGALORE RESTAURANTS 1,250.00Dr',
+  '15/12/2026 BESCOM POWER UTILITIES 6,971.90Dr'
+], true)
+assert.equal(axisDueOnly.rows.length, 2)
+assert.equal(axisDueOnly.rows[0].amount, 1250)
+assert.equal(axisDueOnly.rows[0].category, 'Food & dining')
+assert.equal(axisDueOnly.rows[1].amount, 6971.9)
+assert.equal(axisDueOnly.rows[1].category, 'Bills & utilities')
+assert.equal(axisDueOnly.statementCheck.totalDue, 8221.9)
+assert.equal(statementCheckStatus(axisDueOnly.statementCheck), 'unavailable')
+const dueHealth = computeImportHealth({ statementCheck: axisDueOnly.statementCheck, importedCount: 2 })
+assert.equal(dueHealth.level, 'Needs Review')
+assert.match(dueHealth.reason, /8,221\.9/)
+
+// Axis credit card PDF with multi-column summary row -> Verified!
+const axisTabular = parseLines([
+  'Axis Bank Credit Card Statement',
+  'Previous Balance Payments/Credits Purchases/Charges Total Payment Due Minimum Payment Due',
+  '0.00 0.00 8,221.90 8,221.90 Dr 411.10 Dr',
+  '12/12/2026 SWIGGY BANGALORE RESTAURANTS 1,250.00Dr',
+  '15/12/2026 BESCOM POWER UTILITIES 6,971.90Dr'
+], true)
+assert.equal(axisTabular.statementCheck.previousBalance, 0)
+assert.equal(axisTabular.statementCheck.reportedCredits, 0)
+assert.equal(axisTabular.statementCheck.reportedDebits, 8221.9)
+assert.equal(axisTabular.statementCheck.debitMatch, true)
+assert.equal(axisTabular.statementCheck.creditMatch, true)
+assert.equal(axisTabular.statementCheck.equationCheck.matches, true)
+assert.equal(statementCheckStatus(axisTabular.statementCheck), 'passed')
+assert.equal(computeImportHealth({ statementCheck: axisTabular.statementCheck, importedCount: 2 }).level, 'Verified')
+
+// Mismatch -> Reconciliation Failed
+const failHealth = computeImportHealth({ statementCheck: axisMismatch.statementCheck, importedCount: 1 })
+assert.equal(failHealth.level, 'Reconciliation Failed')
+console.log('PASS Axis ₹8,221.90 tabular summary, no-space Dr/Cr, category tags & Import Health Indicator verified')

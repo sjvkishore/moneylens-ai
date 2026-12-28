@@ -1,5 +1,5 @@
 import {roles,objectives} from './household.js'
-import {parseLines,pdfLines,statementCheckStatus} from './statements.js'
+import {parseLines,pdfLines,statementCheckStatus,computeImportHealth} from './statements.js'
 import {clientId,initGoogle,connect,findMail,configure,clearGoogle,gmailStatus,disconnectGmail} from './google.js'
 import {changePlan} from './journey.js'
 import {loadAccountJson,saveAccountJson,removeAccountJson,loadGuestProfile,saveGuestProfile,escHtml as safe} from './auth.js'
@@ -424,7 +424,10 @@ export function setup(render,activate,hooks={}){
    const {rows,duplicateCount}=markAlreadyImported(ruled,imports)
    const balHtml=balanceCheck?(balanceCheck.mismatches===0?`<span class="balOk">Balance check: ${balanceCheck.matched}/${balanceCheck.checked} rows match</span>`:`<span class="balWarn">Balance check: ${balanceCheck.mismatches} of ${balanceCheck.checked} rows differ — verify order &amp; signs</span>`):''
    const checkStatus=statementCheckStatus(statementCheck)
-   const stmtCheckHtml=statementCheck?`<span class="${checkStatus==='passed'?'balOk':'balWarn'}">${checkStatus==='passed'?'Statement totals match':checkStatus==='partial'?'Partial statement check: only one total verified':checkStatus==='mismatch'?'Statement check: '+safe(statementCheck.warnings.join(' ')):'Transaction totals not verified'}${statementCheck.totalDue!==null?' · Reported due '+money(statementCheck.totalDue):''}</span>`:''
+   const stmtCheckHtml=statementCheck?`<span class="${checkStatus==='passed'?'balOk':'balWarn'}">${checkStatus==='passed'?'Statement totals match':checkStatus==='partial'?'Partial statement check: only one total verified':checkStatus==='mismatch'?'Statement check: '+safe(statementCheck.warnings.join(' ')):'Transaction totals not verified'}${statementCheck.totalDue!==null?' · Statement due '+money(statementCheck.totalDue)+' (separate from totals)':''}</span>`:''
+   const previewHealth=computeImportHealth({statementCheck,balanceCheck,unmatchedCount:miss.length,duplicateCount,importedCount:rawRows.length})
+   const healthClass=previewHealth.code==='verified'?'stOk':previewHealth.code==='failed'?'stBad':'stWarn'
+   const healthHtml=`<span class="stmtStatus ${healthClass}" title="${safe(previewHealth.reason)}">Health: ${safe(previewHealth.level)}</span>`
 
    const colOpts=(sel='')=>'<option value="auto">Auto-detect</option><option value="-1" '+(String(sel)==='-1'?'selected':'')+'>None</option>'+headers.map((h,i)=>`<option value="${i}" ${String(i)===String(sel)?'selected':''}>${safe(h)}</option>`).join('')
    const curMap=options.mapping||{}
@@ -439,16 +442,27 @@ export function setup(render,activate,hooks={}){
     <label>Balance<select data-map="balance">${colOpts(curMap.balance)}</select></label>
    </div><button type="button" id="applyMap">Re-read with mapping</button></details>`:''
    box.innerHTML=`<h3>${source} · ${rows.length} recognised</h3>
-   <div class="importMeta">${detectedFormat?`<span class="formatBadge">${safe(detectedFormat)}</span>`:''}${autoType&&source!=='Sample CSV'?`<span class="formatBadge">${safe(autoType)}</span>`:''}${balHtml}${stmtCheckHtml}${duplicateCount?`<span class="dupBadge">${duplicateCount} already imported · unchecked</span>`:''}</div>
-   <p>Check amounts, direction and suggested categories. Uncheck incorrect entries. Missing categories use saved rules first, then a local Indian merchant classifier.</p>
+   <div class="importMeta">${detectedFormat?`<span class="formatBadge">${safe(detectedFormat)}</span>`:''}${autoType&&source!=='Sample CSV'?`<span class="formatBadge">${safe(autoType)}</span>`:''}${healthHtml}${balHtml}${stmtCheckHtml}${duplicateCount?`<span class="dupBadge">${duplicateCount} already imported · unchecked</span>`:''}</div>
+   <small class="${previewHealth.code==='failed'?'stmtErr':previewHealth.code==='verified'?'balOk':'stmtWarn'}">${safe(previewHealth.reason)}</small>
+   <p>Check amounts, direction and suggested categories. Tap Dr/Cr to flip any row before importing. Saved rules take priority over the Indian merchant classifier.</p>
    <label class="flipRow"><input type="checkbox" id="flipSigns" ${options.flipSigns?'checked':''}> Flip debit/credit signs (for inverted credit card exports)</label>
    ${mapperHtml}
    ${miss.length?`<details><summary>${miss.length} unmatched lines · inspect</summary>${miss.slice(0,50).map(v=>'<p>'+safe(v)+'</p>').join('')}${miss.length>50?'<small>Showing first 50 unmatched lines.</small>':''}</details>`:''}
-   <div class="checkRows">${rows.map((t,i)=>`<label><input type="checkbox" data-row-idx="${i}" ${t.alreadyImported?'':'checked'} value="${i}"><span>${safe(t.merchant)}${t.alreadyImported?' <span class="dupBadge">Already imported</span>':''}${t.savedRule?' <span class="ruleBadge">Saved rule</span>':''}<small>${t.date} · ${safe(t.account||'Default account')}</small><small>${safe(t.category)}${!t.savedRule&&t.categoryHint?' · Local ML suggestion: '+safe(t.categoryHint.example)+' ('+t.categoryHint.similarity+'% text similarity)':''}</small></span><b>${t.direction==='credit'?'+':'−'}${money(t.amount)}</b></label>`).join('')}</div>
+   <div class="checkRows">${rows.map((t,i)=>`<label><input type="checkbox" data-row-idx="${i}" ${t.alreadyImported?'':'checked'} value="${i}"><span>${safe(t.merchant)}${t.alreadyImported?' <span class="dupBadge">Already imported</span>':''}${t.savedRule?' <span class="ruleBadge">Saved rule</span>':''}<small>${t.date} · ${safe(t.account||'Default account')}${t.reference?' · Ref '+safe(t.reference):''}</small><small>${safe(t.category)}${!t.savedRule&&t.categoryHint?' · Local ML suggestion: '+safe(t.categoryHint.example)+' ('+t.categoryHint.similarity+'% text similarity)':''}</small></span><span class="previewAmtCol"><b>${t.direction==='credit'?'+':'−'}${money(t.amount)}</b><button type="button" class="dirToggleBtn" data-toggle-dir="${i}" aria-label="Flip debit or credit for ${safe(t.merchant)}">${t.direction==='credit'?'Cr':'Dr'}</button></span></label>`).join('')}</div>
    <p id="sums"></p><button class="primary" id="accept">Use selected transactions</button>`
    const chosen=()=>Array.from(box.querySelectorAll('input[data-row-idx]:checked'),c=>rows[+c.value])
    const updateSums=()=>{const a=chosen();$('sums').textContent=a.length+' selected · '+['debit','credit'].map(d=>d+' '+money(a.reduce((n,r)=>n+(r.direction===d?r.amount:0),0))).join(' · ');$('accept').disabled=!a.length}
    box.onchange=e=>{if(e.target.matches('input[data-row-idx]'))updateSums()}
+   box.querySelectorAll('[data-toggle-dir]').forEach(btn=>btn.onclick=e=>{
+    e.preventDefault();e.stopPropagation()
+    const i=+btn.dataset.toggleDir,r=rows[i]
+    if(!r)return
+    r.direction=r.direction==='debit'?'credit':'debit'
+    btn.textContent=r.direction==='credit'?'Cr':'Dr'
+    const bold=btn.parentElement.querySelector('b')
+    if(bold)bold.textContent=(r.direction==='credit'?'+':'−')+money(r.amount)
+    updateSums()
+   })
    updateSums()
    for(const field of [$('bankName'),$('bankKind')])field.onchange=()=>read(data,pdf,source,{...options,_userEditedAccount:true,_lines:rawLines})
    $('flipSigns').onchange=e=>read(data,pdf,source,{...options,_userEditedAccount:true,flipSigns:e.target.checked,_lines:rawLines})
@@ -473,7 +487,9 @@ export function setup(render,activate,hooks={}){
      account:acctLabel,
      accountType:acctKind,
      rows:list.map(t=>({...t,source,allowDuplicate:t.alreadyImported===true})),
-     unmatchedCount:miss.length
+     unmatchedCount:miss.length,
+     statementCheck,
+     balanceCheck
     })
     imports=ledgerState.transactions
     lastImportNotice=`${res.statement.fileName}: ${res.status} · +${res.added.length} added${res.duplicateRows.length?`, ${res.duplicateRows.length} duplicate skipped`:''}${miss.length?`, ${miss.length} unmatched`:''}.`
@@ -523,19 +539,20 @@ export function setup(render,activate,hooks={}){
     if(id===serial)clearPdfPassword()
    }
    if(id!==serial||!box.isConnected)return
-   const errors=[...readErrors],rawBatchRows=[],miss=[],formats=new Set(),balSummary=[]
+   const errors=[...readErrors],rawBatchRows=[],miss=[],formats=new Set(),balSummary=[],fileMeta=new Map()
    let successfulFiles=0,hasMismatch=false
    for(const pf of parsedFiles){
     try{
      const cfg=settings[pf.key]||{}
      const res=parseLines(pf.rawLines,pf.pdf,{flipSigns:!!cfg.flip})
+     fileMeta.set(pf.key,{statementCheck:res.statementCheck,balanceCheck:res.balanceCheck,detectedBank:res.detectedBank})
      if(res.detectedFormat)formats.add(res.detectedFormat)
      if(res.balanceCheck?.mismatches)hasMismatch=true
      if(res.statementCheck){const state=statementCheckStatus(res.statementCheck);if(state!=='passed')hasMismatch=true;balSummary.push(pf.name+': '+(state==='passed'?'statement totals match':state==='mismatch'?'statement totals differ':state==='partial'?'partial statement check':'transaction totals not verified'))}
      if(res.balanceCheck)balSummary.push(`${pf.name}: ${res.balanceCheck.mismatches===0?`${res.balanceCheck.matched}/${res.balanceCheck.checked} match`:`${res.balanceCheck.mismatches} differ`}`)
      for(const r of res.rows){
       const savedCat=lookupMerchantRule(r.merchant)
-      const typed=importAccount({...r,...(savedCat?{category:savedCat,savedRule:true}:{})},cfg.account||'',cfg.type||r.type||(/credit card/i.test(res.detectedFormat)?'Credit card':''),pf.name.slice(0,100))
+      const typed=importAccount({...r,...(res.detectedBank?{bank:res.detectedBank}:{}),...(savedCat?{category:savedCat,savedRule:true}:{})},cfg.account||'',cfg.type||r.type||(/credit card/i.test(res.detectedFormat)?'Credit card':''),cfg.account||res.suggestedNickname||pf.name.slice(0,100))
       rawBatchRows.push({...typed,_source:pf.source,_file:pf.name,_fileKey:pf.key})
      }
      for(const m of res.miss)miss.push(`${pf.name}: ${m}`)
@@ -591,6 +608,7 @@ export function setup(render,activate,hooks={}){
      const fileMiss=miss.filter(m=>m.startsWith(fname+': ')).length
      const bankLabel=detectBankHint(fname)||fileRows[0]?.account||fname
      const cleanRows=fileRows.map(({_source,_file,_fileKey,...clean})=>({...clean,source:src,bank:clean.bank||bankLabel,allowDuplicate:clean.alreadyImported===true}))
+     const meta=fileMeta.get(key)||{}
      const res=commitStatementImport(ledgerState,{
       fileName:fname,
       source:src,
@@ -598,7 +616,9 @@ export function setup(render,activate,hooks={}){
       account:cleanRows[0]?.account||fname,
       accountType:cleanRows[0]?.type||'savings',
       rows:cleanRows,
-      unmatchedCount:fileMiss
+      unmatchedCount:fileMiss,
+      statementCheck:meta.statementCheck||null,
+      balanceCheck:meta.balanceCheck||null
      })
      totalAdded+=res.added.length
      totalDup+=res.duplicateRows.length

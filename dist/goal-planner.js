@@ -2,6 +2,7 @@ import {rollingHistory} from './corpus.js'
 import {sampleJourneyGoals} from './journey.js'
 import {cashReport} from './flow.js'
 import {money,monthName,esc} from './profiles.js'
+import {renderSlider,renderBeforeAfter} from './sliders.js'
 const round=n=>Math.round(n*100)/100
 const idx=m=>Number(m.slice(0,4))*12+Number(m.slice(5,7))-1
 const add=(m,n)=>{const a=idx(m)+n;return String(Math.floor(a/12)).padStart(4,'0')+'-'+String(a%12+1).padStart(2,'0')}
@@ -68,7 +69,7 @@ const options=(list,value)=>list.map(v=>'<option value="'+esc(v)+'" '+(String(v)
 export function planner(input){
  const {all,accounts,month,role,demo,screen}=input
  const key=role+'|'+demo+'|'+month
- if(ctx!==key){ctx=key;overrides={};share=demo?50:0}
+ if(ctx!==key){ctx=key;overrides={};share=demo?50:50}
  const entries=goalEntries(input)
  const goals=entries.map(g=>({...g,priority:overrides[g.id]||g.priority}))
  const recent=cashBasis(all,accounts,month,role,demo),known=recent.filter(d=>!d.empty)
@@ -77,6 +78,15 @@ export function planner(input){
  const conservative=continuous?Math.max(0,Math.min(latest.free,avg)):0
  const monthly=Math.floor(conservative*share/100)
  const p=buildPlan(goals,monthly,month,periods),first=p.rows[0]
+ // Baseline comparison (default 50% share, 12-month horizon)
+ const baseShare=50,basePeriods=12
+ const baseMonthly=Math.floor(conservative*baseShare/100)
+ const basePlan=buildPlan(goals,baseMonthly,month,basePeriods)
+ const baseCovered=basePlan.completion.filter(Boolean).length
+ const totalGoalGap=goals.reduce((s,g)=>s+g.gap,0)
+ // Smart suggestion: affordable share that covers open gaps over horizon without exceeding 60% of surplus
+ const neededMonthly=totalGoalGap>0?Math.ceil(totalGoalGap/Math.max(1,periods)):0
+ const suggestedShare=conservative>0&&neededMonthly>0?Math.min(60,Math.max(10,Math.round((neededMonthly/conservative)*20)*5)):(conservative>0?30:null)
  const actualGoals=goals.filter(g=>g.source==='Saved goal'||g.source==='Family goal').length
  const previous=recent.at(-2)
  const delta=latest&&!previous?.empty&&previous?round(latest.free-previous.free):null
@@ -103,12 +113,43 @@ export function planner(input){
  return '<article class="goalPlanner"><div class="bar"><div><h2>'+(screen==='Goals'?'Goal progress & planning':'Goal planning insights')+'</h2><small>Budget-based allocation scenario · '+esc(sourceText)+'</small></div>'+(screen==='Goals'?(role==='Family'?'<button data-view="Family">Manage family goals</button>':'<button data-pane="goals">Manage personal goals</button>'+(role==='Retired'?'<button data-view="Family">Family &amp; support</button>':'')):'<button data-view="Goals">View goals</button>')+'</div>'+
  '<div class="gp-stats"><div><small>Recent surplus estimate</small><strong>'+money(avg)+'</strong></div><div><small>Scenario amount available per month</small><strong class="green">'+money(monthly)+'</strong></div><div><small>Unallocated next month</small><strong>'+money(first.left)+'</strong></div></div><p>'+esc(endText)+'</p>'+
  '<div class="gp-trend"><b>Surplus & goal outlook</b><p>'+esc(trend)+' '+(goals.length?esc(horizonCovered+' of '+goals.length+' goals covered within '+periods+' months. '+dueMissed+' projected to miss a target date within this horizon.'):'Add a goal to estimate its timeline.')+'</p></div>'+
- '<div class="gp-controls"><label>Share of surplus estimate <select id="gpShare" aria-label="Goal planning share">'+options([0,10,25,50,75,100],share)+'</select>%</label><label>Scenario horizon <select id="gpHorizon" aria-label="Goal planning horizon">'+options([3,6,12],periods)+'</select> months</label></div>'+
+ '<div class="gp-controls">'+
+ renderSlider({
+  id:'gpShare',
+  label:'Share of surplus estimate',
+  value:share,min:0,max:100,step:5,
+  valueText:share+'% ('+money(monthly)+'/mo)',
+  minLabel:'0%',maxLabel:'100%',
+  hint:'Adjust how much of your conservative monthly surplus to model toward goals.',
+  suggestedValue:suggestedShare,
+  suggestedLabel:suggestedShare!==null?suggestedShare+'% ('+money(Math.floor(conservative*suggestedShare/100))+'/mo · keeps buffer)':'',
+  ariaLabel:'Goal planning share'
+ })+
+ renderSlider({
+  id:'gpHorizon',
+  label:'Scenario horizon',
+  value:periods,min:1,max:12,step:1,
+  valueText:periods+' month'+(periods===1?'':'s'),
+  minLabel:'1 mo',maxLabel:'12 mo',
+  hint:'Projection window starting next month.',
+  ariaLabel:'Goal planning horizon'
+ })+
+ '</div>'+
+ renderBeforeAfter({
+  title:'Live before vs. after comparison',
+  subtitle:'Compared with 50% share · 12-month default',
+  items:[
+   {label:'Monthly allocation',before:money(baseMonthly),after:money(monthly),delta:monthly===baseMonthly?'Same as default':(monthly>baseMonthly?'+':'−')+money(Math.abs(monthly-baseMonthly))+'/mo',deltaTone:monthly>baseMonthly?'good':monthly<baseMonthly?'bad':''},
+   {label:'Goals covered in window',before:baseCovered+'/'+goals.length,after:horizonCovered+'/'+goals.length,delta:horizonCovered===baseCovered?'No change':(horizonCovered>baseCovered?'+':'')+(horizonCovered-baseCovered)+' goal'+(Math.abs(horizonCovered-baseCovered)===1?'':'s'),deltaTone:horizonCovered>baseCovered?'good':horizonCovered<baseCovered?'bad':''},
+   {label:'Unallocated buffer',before:money(basePlan.rows[0]?.left||0),after:money(first.left),delta:first.left===(basePlan.rows[0]?.left||0)?'Same buffer':(first.left>(basePlan.rows[0]?.left||0)?'+':'−')+money(Math.abs(first.left-(basePlan.rows[0]?.left||0)))+'/mo buffer'}
+  ]
+ })+
  (!goals.length?'<p>Add a savings, reserve or debt reduction tracking goal with a target amount and current balance to see a budget scenario.</p>'+(role==='Family'?'<button data-view="Family">Add family goals</button>':'<button data-pane="goals">Add goal</button>')+'':allocation+'<div class="gp-goals">'+goals.map(goalCard).join('')+'</div><details><summary>Monthly allocation breakdown · '+monthName(first.month)+' – '+monthName(p.rows.at(-1).month)+'</summary><div class="gp-table"><table><thead><tr><th>Month</th>'+goals.map(g=>'<th>'+esc(g.name)+'</th>').join('')+'<th>Unassigned</th></tr></thead><tbody>'+p.rows.map(row).join('')+'</tbody></table></div></details>')+
  '<details><summary>How this scenario works</summary><p>The estimate uses the smaller of latest and average recorded surplus over up to three months, excluding corpus withdrawals. It is based on available records, not a verified bank balance; check incomplete statements, essential bills and irregular expenses before choosing your share. Choose the share you wish to model. High priority comes before normal and low. Within each priority, earlier deadlines come first. Remaining money is allocated in the same order and no goal receives more than its gap. Amounts are rounded down to whole rupees for planning. The schedule starts after the selected month and uses current saved balances. Goals without a deadline use a 12-month illustration. Existing savings contributions are not added again. Debt tracking assumes hypothetical reductions only, with no interest, fees or lender rules. This is a planning illustration and does not change any goal or move funds.</p></details><small>Calculated locally from goal priorities and recorded data. No paid AI calls. I’m not a financial advisor.</small><div class="gp-ai"><button id="goalAI">Explain this scenario on device</button><small id="goalAIResult" role="status">Optional, if your browser has an available local language model.</small></div></article>'
 }
 export function changePlanner(t){
- if(t.id==='gpShare'&&[0,10,25,50,75,100].includes(+t.value))share=+t.value
- if(t.id==='gpHorizon'&&[3,6,12].includes(+t.value))periods=+t.value
+ const v=Math.round(Number(t.value))
+ if(t.id==='gpShare'&&Number.isFinite(v)&&v>=0&&v<=100)share=v
+ if(t.id==='gpHorizon'&&Number.isFinite(v)&&v>=1&&v<=12)periods=v
  if(t.dataset?.gpPriority&&Object.hasOwn(order,t.value))overrides[t.dataset.gpPriority]=t.value
 }

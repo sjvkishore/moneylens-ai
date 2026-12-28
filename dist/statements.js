@@ -106,13 +106,14 @@ function detectBankFormat(rawHeaders,preamble,pdf,isCard){
   return 'Generic CSV'
 }
 
-const CREDIT_HINT_RE=/\b(payment\s+received|online\s+payment|upi\s+payment\s+received|neft\s+payment|refund|cashback|reversal|credit\s+note)\b/i
+const CREDIT_HINT_RE=/\b(payment\s+received|online\s+payment|upi\s+payment\s+received|bbps\s+payment|neft\s+payment|imps\s+payment|refund|cashback|reversal|credit\s+note|reward\s+credit|waiver)\b/i
 const BARE_UTR_RE=/^\d{9,20}$/
+const AXIS_CARD_CAT_RE=/\s+(DEPT\s+STORES|DEPARTMENT\s+STORES|RESTAURANTS?|UTILITIES|FUEL|PETROL|TRAVEL|ENTERTAINMENT|GROCERY|GROCERIES|SUPERMARKET|ELECTRONICS|TELECOM|HEALTH|PHARMACY|MEDICAL|EDUCATION|INSURANCE|APPAREL|CLOTHING|JEWELLERY|MISCELLANEOUS|MISC|OTHERS?|AIRLINES?|HOTELS?|RETAIL)$/i
 
 function parsePdfAmountTail(rest,isCard){
   const amtTok=`(?:₹|INR|Rs\\.?)?\\s*(\\(?[+-]?[\\d,]+(?:\\.\\d{1,2})?\\)?)`
   const dirTok=`(dr|cr|debit|credit)`
-  let merchant='',amount=NaN,dir='',balance=undefined,reference=''
+  let merchant='',amount=NaN,dir='',balance=undefined,reference='',hintedCategory=''
 
   // Case A: <merchant> <amount> <Dr|Cr> <balance> [Dr|Cr]
   let m=rest.match(new RegExp(`^(.+?)\\s+${amtTok}\\s*${dirTok}\\s+${amtTok}\\s*${dirTok}?$`,'i'))
@@ -123,7 +124,7 @@ function parsePdfAmountTail(rest,isCard){
       balance=b.dir==='dr'?-Math.abs(b.value):b.value
     }
   }
-  // Case B: <merchant> <amount> <Dr|Cr> (right-anchored — prevents 12-digit UPI UTR before amount from matching!)
+  // Case B: <merchant> <amount><Dr|Cr> (optional space handles Axis "1,250.00Dr" / "8,221.90Cr")
   if(!Number.isFinite(amount)){
     m=rest.match(new RegExp(`^(.+?)\\s+${amtTok}\\s*${dirTok}$`,'i'))
     if(m){
@@ -159,7 +160,6 @@ function parsePdfAmountTail(rest,isCard){
     }
   }
   if(!Number.isFinite(amount))return null
-  // Guard: reject unformatted 9+ digit integer without Cr/Dr/balance (almost always a UPI UTR/RRN)
   merchant=merchant.trim()
   // Extract trailing UPI/RRN/reference number (e.g., "UPI PAYMENT RECEIVED - 334943762184")
   const refMatch=merchant.match(/^(.*?)\s*[-–/]*\s*\b(\d{10,20})\b\s*$/)
@@ -167,7 +167,31 @@ function parsePdfAmountTail(rest,isCard){
     merchant=refMatch[1].trim().replace(/[\s\-–]+$/,'').trim()
     reference=refMatch[2]
   }
-  return {merchant:merchant||'Transaction',amount,dir,balance,reference}
+  // Map Axis-style trailing merchant category label cleanly when present
+  if(isCard){
+    const catMatch=merchant.match(AXIS_CARD_CAT_RE)
+    if(catMatch&&merchant.slice(0,catMatch.index).trim().length>=3){
+      const rawCat=catMatch[1].toUpperCase()
+      if(/RESTAURANT/.test(rawCat))hintedCategory='Food & dining'
+      else if(/GROCER|SUPERMARKET/.test(rawCat))hintedCategory='Groceries'
+      else if(/UTILIT|TELECOM/.test(rawCat))hintedCategory='Bills & utilities'
+      else if(/FUEL|PETROL|TRAVEL|AIRLINE|HOTEL/.test(rawCat))hintedCategory='Transport'
+      else if(/HEALTH|PHARMACY|MEDICAL/.test(rawCat))hintedCategory='Health'
+      else if(/ENTERTAINMENT/.test(rawCat))hintedCategory='Entertainment'
+      else if(/DEPT|DEPARTMENT|APPAREL|CLOTHING|ELECTRONIC|JEWELLERY|RETAIL/.test(rawCat))hintedCategory='Shopping'
+      else if(/EDUCATION/.test(rawCat))hintedCategory='Education'
+      else if(/INSURANCE/.test(rawCat))hintedCategory='Insurance'
+      if(hintedCategory)merchant=merchant.slice(0,catMatch.index).trim()
+    }
+  }
+  return {merchant:merchant||'Transaction',amount,dir,balance,reference,hintedCategory}
+}
+
+function parseSummaryAmount(tok){
+  const p=parseAmountCell(tok)
+  if(p.empty)return 0
+  if(!Number.isFinite(p.value))return null
+  return p.dir==='cr'?-Math.abs(p.value):Math.abs(p.value)
 }
 
 function extractStatementSummary(lines,rows){
@@ -177,24 +201,88 @@ function extractStatementSummary(lines,rows){
       const m=line.match(re)
       if(m){
         const p=parseAmountCell(m[1]+(m[2]?' '+m[2]:''))
-        if(Number.isFinite(p.value))return Math.abs(p.value)
+        if(!Number.isFinite(p.value))continue
+        return p.empty?0:Math.abs(p.value)
       }
     }
     return null
   }
-  const totalDue=grab(/(?:total\s+(?:payment|amount)\s+due|total\s+dues?)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
-  const reportedDebits=grab(/(?:total\s+purchases?(?:\s*\/\s*debits?)?|purchases?\s*[,/&]\s*(?:debits?|cash\s*adv\.?|charges?)|new\s+purchases?)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
-  const reportedCredits=grab(/(?:total\s+payments?(?:\s*\/\s*credits?)?|payments?\s*[,/&]\s*credits?)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
+  let totalDue=grab(/(?:total\s+(?:payment|amount)\s+due|total\s+dues?)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
+  let previousBalance=grab(/(?:previous\s+(?:balance|due|statement\s+balance)|opening\s+(?:balance|due)|last\s+statement\s+balance)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
+  let reportedDebits=grab(/(?:total\s+(?:purchases?(?:\s*\/\s*debits?)?|debits?|charges?)|purchases?\s*(?:[,/&]|and)\s*(?:other\s+charges|debits?|cash\s*adv\.?|charges?|instalments?)|new\s+purchases?|current\s+(?:debits?|charges?)|retail\s+purchases?)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
+  let reportedCredits=grab(/(?:total\s+(?:payments?(?:\s*\/\s*credits?)?|credits?)|payments?\s*(?:[,/&]|and)\s*(?:credits?(?:\s*&\s*adjustments?)?|refunds?|adjustments?)|payments?\s+received|credits?\s*&\s*refunds?)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
+  const cashAdvance=grab(/(?:cash\s+advances?)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
+  const feesAndTaxes=grab(/(?:fees?\s*(?:&|and)\s*taxes|finance\s+charges?)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)\s*(dr|cr)?/i)
+
+  // Handle Axis Bank tabular multi-column summary row: header line followed by amount row.
+  for(let i=0;i<(lines||[]).length-1;i++){
+    const h=String(lines[i]||'').toLowerCase()
+    if(!/previous\s+balance/.test(h)||!/payment|credit|purchase|debit/.test(h))continue
+    const nextLine=String(lines[i+1]||'').trim()
+    const tokens=[...nextLine.matchAll(/(?:₹|INR|Rs\.?)?\s*([\d,]+\.\d{1,2})\s*(dr|cr)?/gi)].map(m=>parseSummaryAmount(m[1]+(m[2]?' '+m[2]:''))).filter(v=>v!==null)
+    if(tokens.length<3)continue
+    // Common Axis order: Previous Balance | Payments/Credits | Purchases/Charges | (Cash Adv) | Total Payment Due
+    const colOrder=[
+      ['previous',h.search(/previous\s+balance/)],
+      ['credits',h.search(/payments?(?:\s*[,/&]\s*credits?|\s*received)?/)],
+      ['debits',h.search(/purchases?|charges?|debits?/)],
+      ['due',h.search(/total\s+(?:payment|amount)\s+due/)],
+      ['minDue',h.search(/minimum\s+(?:payment|amount)\s+due/)]
+    ].filter(([,pos])=>pos>=0).sort((a,b)=>a[1]-b[1])
+    if(colOrder.length>=3&&colOrder.length<=tokens.length){
+      colOrder.forEach(([key],idx)=>{
+        const val=Math.abs(tokens[idx])
+        if(key==='previous'&&previousBalance===null)previousBalance=val
+        else if(key==='credits'&&reportedCredits===null)reportedCredits=val
+        else if(key==='debits'&&reportedDebits===null)reportedDebits=val
+        else if(key==='due'&&totalDue===null)totalDue=val
+      })
+      break
+    }
+  }
+
   const parsedDebits=Math.round((rows||[]).filter(r=>r.direction==='debit').reduce((s,r)=>s+r.amount,0)*100)/100
   const parsedCredits=Math.round((rows||[]).filter(r=>r.direction==='credit').reduce((s,r)=>s+r.amount,0)*100)/100
-  if(totalDue===null&&reportedDebits===null&&reportedCredits===null)return null
+  if(totalDue===null&&reportedDebits===null&&reportedCredits===null&&previousBalance===null)return null
+
   const near=(a,b)=>Math.abs(a-b)<=1
-  const debitMatch=reportedDebits!==null?near(parsedDebits,reportedDebits):null
+  // Include itemized cash advance / fees only if reported separately and helps reconcile cleanly
+  let debitMatch=reportedDebits!==null?near(parsedDebits,reportedDebits):null
+  let adjustedDebits=reportedDebits
+  if(debitMatch===false&&(cashAdvance||feesAndTaxes)){
+    const combo=Math.round((reportedDebits+(cashAdvance||0)+(feesAndTaxes||0))*100)/100
+    if(near(parsedDebits,combo)){debitMatch=true;adjustedDebits=combo}
+  }
   const creditMatch=reportedCredits!==null?near(parsedCredits,reportedCredits):null
+
+  // Check card accounting identity when available: Prev Balance - Credits + Debits == Total Due
+  let equationCheck=null
+  if(previousBalance!==null&&totalDue!==null){
+    const expectedDue=Math.round((previousBalance-parsedCredits+parsedDebits)*100)/100
+    equationCheck={previousBalance,expectedDue,actualDue:totalDue,matches:near(expectedDue,totalDue)}
+  }
+
   const warnings=[]
   if(debitMatch===false)warnings.push(`Parsed debits (₹${parsedDebits.toLocaleString('en-IN')}) differ from statement debits (₹${reportedDebits.toLocaleString('en-IN')}).`)
   if(creditMatch===false)warnings.push(`Parsed credits (₹${parsedCredits.toLocaleString('en-IN')}) differ from statement credits (₹${reportedCredits.toLocaleString('en-IN')}).`)
-  return {totalDue,reportedDebits,reportedCredits,parsedDebits,parsedCredits,debitMatch,creditMatch,warnings}
+  if(debitMatch===null&&creditMatch===null&&totalDue!==null){
+    warnings.push(`Statement shows ₹${totalDue.toLocaleString('en-IN')} Total Due, but separate debit/credit transaction totals were not found — amount due alone cannot verify parsed transactions.`)
+  }
+  if(equationCheck&&!equationCheck.matches&&debitMatch===null&&creditMatch===null){
+    warnings.push(`Opening balance − credits + debits = ₹${equationCheck.expectedDue.toLocaleString('en-IN')}, which differs from Total Due (₹${totalDue.toLocaleString('en-IN')}).`)
+  }
+  return {
+    totalDue,
+    previousBalance,
+    reportedDebits:adjustedDebits,
+    reportedCredits,
+    parsedDebits,
+    parsedCredits,
+    debitMatch,
+    creditMatch,
+    equationCheck,
+    warnings
+  }
 }
 
 // An amount due is not a transaction-total check. Explicitly distinguish absent and partial evidence.
@@ -202,8 +290,39 @@ export function statementCheckStatus(check){
  if(!check)return 'unavailable'
  if(check.debitMatch===false||check.creditMatch===false)return 'mismatch'
  if(check.debitMatch===true&&check.creditMatch===true)return 'passed'
+ if(check.equationCheck?.matches===true&&check.debitMatch===null&&check.creditMatch===null)return 'passed'
  if(check.debitMatch===true||check.creditMatch===true)return 'partial'
  return 'unavailable'
+}
+
+// Unified Import Health Indicator for every statement: Verified | Needs Review | Reconciliation Failed
+export function computeImportHealth({statementCheck=null,balanceCheck=null,unmatchedCount=0,duplicateCount=0,importedCount=0,failed=false}={}){
+  if(failed||(importedCount===0&&!duplicateCount)){
+    return {level:'Reconciliation Failed',code:'failed',reason:'No valid transactions could be imported from this statement.'}
+  }
+  const st=statementCheckStatus(statementCheck)
+  if(st==='mismatch'){
+    return {level:'Reconciliation Failed',code:'failed',reason:statementCheck?.warnings?.join(' ')||'Parsed transaction totals differ from the statement summary.'}
+  }
+  if(balanceCheck&&balanceCheck.mismatches>0){
+    return {level:'Reconciliation Failed',code:'failed',reason:`Running balance check failed on ${balanceCheck.mismatches} of ${balanceCheck.checked} rows — check row order or debit/credit signs.`}
+  }
+  const balOk=!!(balanceCheck&&balanceCheck.mismatches===0&&balanceCheck.checked>0)
+  if((st==='passed'||balOk)&&unmatchedCount===0&&duplicateCount===0){
+    const how=st==='passed'?'Parsed totals match the statement summary.':'Running balance verified across all rows.'
+    return {level:'Verified',code:'verified',reason:how}
+  }
+  const reasons=[]
+  if(st==='unavailable'){
+    reasons.push(statementCheck?.totalDue!==null&&statementCheck?.totalDue!==undefined
+      ?`Statement due (₹${statementCheck.totalDue.toLocaleString('en-IN')}) is separate from transaction totals — verify debits and credits manually.`
+      :'Statement summary totals were not found in this file; review transactions manually.')
+  }else if(st==='partial'){
+    reasons.push('Only one of debit/credit summary totals matched — verify the remaining side.')
+  }
+  if(unmatchedCount>0)reasons.push(`${unmatchedCount} unmatched line${unmatchedCount===1?'':'s'} skipped.`)
+  if(duplicateCount>0)reasons.push(`${duplicateCount} overlapping/duplicate row${duplicateCount===1?'':'s'} skipped.`)
+  return {level:'Needs Review',code:'review',reason:reasons.join(' ')||'Review recognised amounts and categories before relying on totals.'}
 }
 
 // Inspect CSV lines to find the header row (skipping HDFC/SBI/ICICI metadata preamble rows).
@@ -331,6 +450,7 @@ export function parseLines(lines,pdf=false,options={}){
       amount=parsedTail.amount
       dir=parsedTail.dir
       if(parsedTail.reference)reference=parsedTail.reference
+      if(parsedTail.hintedCategory)category=parsedTail.hintedCategory
       if(parsedTail.balance!==undefined)balance=parsedTail.balance
     }else{
       const c=cells(line,sep)

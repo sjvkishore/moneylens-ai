@@ -3,6 +3,7 @@
 // Pure, deterministic, zero external dependencies, in-memory scoped to the active tab/account.
 import { escHtml } from './auth.js'
 import { rowFingerprint } from './insights.js'
+import { computeImportHealth } from './statements.js'
 
 const KIND_IS_SPEND = t => t.kind === 'spend' && t.direction === 'debit'
 const KIND_IS_REFUND = t => t.kind === 'refund' && t.direction === 'credit'
@@ -82,6 +83,8 @@ export function commitStatementImport(state, {
   unmatchedCount = 0,
   errors = [],
   warnings = [],
+  statementCheck = null,
+  balanceCheck = null,
   nowIso = new Date().toISOString()
 } = {}) {
   const stmtId = 'stmt-' + String(state.nextStmtSeq++).padStart(4, '0')
@@ -129,6 +132,7 @@ export function commitStatementImport(state, {
       unmatchedCount: unmatchedCount || 0,
       errors: errors.length ? [...errors] : ['No valid transactions found in this file.'],
       warnings: [...warnings],
+      health: computeImportHealth({ failed: true }),
       contentHash,
       batchId: '',
       active: false
@@ -161,6 +165,7 @@ export function commitStatementImport(state, {
       unmatchedCount: unmatchedCount || 0,
       errors: [],
       warnings: [`Matches previously imported statement ${existingExact.fileName} (${existingExact.id}). No rows were added.`],
+      health: { level: 'Needs Review', code: 'review', reason: `Duplicate of ${existingExact.fileName} (${existingExact.id}). No rows were added.` },
       contentHash,
       batchId: '',
       active: false
@@ -211,6 +216,7 @@ export function commitStatementImport(state, {
       unmatchedCount: unmatchedCount || 0,
       errors: [],
       warnings: ['All transactions in this file already exist in your ledger. No duplicate rows were added.'],
+      health: { level: 'Needs Review', code: 'review', reason: 'All transactions already existed in your ledger. No duplicates were added.' },
       contentHash,
       batchId: '',
       active: false
@@ -262,6 +268,9 @@ export function commitStatementImport(state, {
     unmatchedCount: unmatchedCount || 0,
     errors: [...errors],
     warnings: allWarnings,
+    health: computeImportHealth({ statementCheck, balanceCheck, unmatchedCount, duplicateCount: duplicateRows.length, importedCount: added.length }),
+    statementCheck,
+    balanceCheck,
     contentHash,
     batchId,
     active: true
@@ -346,6 +355,9 @@ const statusClass = s => s === 'Successful' ? 'stOk'
   : s === 'Partially Imported' ? 'stWarn'
   : s === 'Duplicate' ? 'stDup' : 'stBad'
 
+const healthClass = code => code === 'verified' ? 'stOk' : code === 'failed' ? 'stBad' : 'stWarn'
+const healthBadge = st => st?.health ? `<span class="stmtStatus ${healthClass(st.health.code)}" title="${escHtml(st.health.reason)}">${escHtml(st.health.level)}</span>` : ''
+
 export function renderImportActivityCard(state) {
   const s = summarizeImports(state)
   if (!s.statementCount) return ''
@@ -363,7 +375,7 @@ export function renderImportActivityCard(state) {
     ${s.latestBatchCount ? `<small class="newBatchNote">${s.latestBatchCount} newly imported transaction${s.latestBatchCount === 1 ? '' : 's'} tagged <b>NEW</b> in Transactions.</small>` : ''}
     <div class="stmtMiniList">${s.recentStatements.slice(0, 4).map(st => `<div class="stmtMiniRow">
       <div><b>${escHtml(st.fileName)}</b><small>${escHtml(st.bank)} · ${escHtml(st.account)}${st.periodStart ? ` · ${escHtml(st.periodStart)} to ${escHtml(st.periodEnd)}` : ''}</small></div>
-      <div class="stmtMiniRight"><span class="stmtStatus ${statusClass(st.status)}">${escHtml(st.status)}</span><small>+${st.importedCount} added${st.duplicateCount ? ` · ${st.duplicateCount} dup` : ''}</small></div>
+      <div class="stmtMiniRight">${healthBadge(st)} <span class="stmtStatus ${statusClass(st.status)}">${escHtml(st.status)}</span><small>+${st.importedCount} added${st.duplicateCount ? ` · ${st.duplicateCount} dup` : ''}</small></div>
     </div>`).join('')}</div>
   </article>`
 }
@@ -374,7 +386,7 @@ export function renderStatementHistoryCard(state) {
     <div class="bar"><div><h2>Statement import history</h2><small>${state.statements.length} record${state.statements.length === 1 ? '' : 's'} · Traceable per bank &amp; account</small></div><button type="button" data-pane="import">+ Add statement</button></div>
     <div class="stmtList">${state.statements.map(st => `<div class="stmtItem">
       <div class="bar">
-        <div><b>${escHtml(st.fileName)}</b> <span class="stmtStatus ${statusClass(st.status)}">${escHtml(st.status)}</span>
+        <div><b>${escHtml(st.fileName)}</b> ${healthBadge(st)} <span class="stmtStatus ${statusClass(st.status)}">${escHtml(st.status)}</span>
         <small>${escHtml(st.bank)} · ${escHtml(st.account)} (${st.accountType === 'credit_card' ? 'Credit card' : 'Savings'}) · ${escHtml(st.source)} · ID ${escHtml(st.id)}</small></div>
         <button type="button" class="stmtDelBtn" data-del-stmt="${escHtml(st.id)}">${st.active ? 'Delete statement' : 'Dismiss log'}</button>
       </div>
@@ -385,6 +397,7 @@ export function renderStatementHistoryCard(state) {
         <span>Period: <b>${st.periodStart ? `${escHtml(st.periodStart)} – ${escHtml(st.periodEnd)}` : '—'}</b></span>
         <span>Uploaded: <b>${escHtml(formatShortDate(st.importedAt))}</b></span>
       </div>
+      ${st.health?.reason ? `<small class="${st.health.code === 'failed' ? 'stmtErr' : st.health.code === 'verified' ? 'balOk' : 'stmtWarn'}"><b>${escHtml(st.health.level)}:</b> ${escHtml(st.health.reason)}</small>` : ''}
       ${st.warnings.length ? `<small class="stmtWarn">${st.warnings.map(escHtml).join(' · ')}</small>` : ''}
       ${st.errors.length ? `<small class="stmtErr">${st.errors.map(escHtml).join(' · ')}</small>` : ''}
     </div>`).join('')}</div>
